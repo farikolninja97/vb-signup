@@ -401,21 +401,26 @@ function liveSignupGroupSummary(members) {
 // many people may share one phone. Provide the count without claiming identity.
 function liveSameBrowserSummary(members) {
   if(!admin) return '';
-  const codes=new Map();
-  for(const player of members) {
-    const code=adminSignupGroupFor(player.id)?.browser;
-    if(!code) continue;
-    if(!codes.has(code)) codes.set(code,[]);
-    codes.get(code).push(player.name);
+  // A group of people submitted together necessarily shares a browser.
+  // Show the shared-browser summary ONLY when that browser has registrations
+  // from at least TWO separate submissions, not as a duplicate of the group.
+  const browsers=new Map();
+  for(const person of members) {
+    const submission=adminSignupGroupFor(person.id);
+    if(!submission?.browser || !submission.code) continue;
+    if(!browsers.has(submission.browser)) browsers.set(submission.browser,{names:[],submissions:new Set()});
+    const entry=browsers.get(submission.browser);
+    entry.names.push(person.name);
+    entry.submissions.add(submission.code);
   }
-  const shared=[...codes].filter(([,names])=>names.length>1);
+  const shared=[...browsers].filter(([,entry])=>entry.names.length>1 && entry.submissions.size>1);
   if(!shared.length) return '';
-  return `<div class="live-signup-groups live-shared-browser-groups" aria-label="Names signed up using the same browser">
-    <strong>Multiple signups from one browser (admin only)</strong>
-    ${shared.map(([code,names])=>`<div class="live-signup-group">
-      <span class="live-signup-group-count">${names.length} names</span>
-      <span>${names.map(safe).join(' · ')}</span>
-      <small>May include separate submissions or a shared phone${showAdminDeviceCodes?' · Browser '+safe(code):''}; not proof of who registered anyone</small>
+  return `<div class="live-signup-groups live-shared-browser-groups" aria-label="Separate registrations from the same browser">
+    <strong>Separate signups from one browser (admin only)</strong>
+    ${shared.map(([code,entry])=>`<div class="live-signup-group">
+      <span class="live-signup-group-count">${entry.names.length} names</span>
+      <span>${entry.names.map(safe).join(' · ')}</span>
+      <small>${entry.submissions.size} separate submissions${showAdminDeviceCodes?' · Browser '+safe(code):''}. A shared phone does not identify who entered the names.</small>
     </div>`).join('')}
   </div>`;
 }

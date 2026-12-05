@@ -1,26 +1,53 @@
-# Intermediate Court Queue — V1.22
+# Intermediate Court Queue V1.23 — Registration group cleanup and team numbering fix
 
-**Update-only ZIP** built from V1.21. Upload only changed files. Your existing `config.js` must NOT be replaced.
+**Base: V1.22.** Update-only package. Do not overwrite your configured `config.js`.
 
-## Improvements
+## Fix 1: Duplicate admin messages in the live lineup
 
-1. **Clear substitute highlights** in the live lineup and kiosk: substitute names and cards have an amber background and visible SUB badge, including the upcoming and last-called kiosk rosters. The team queue and substitute eligibility rules are unchanged.
-2. **Admin-only duplicate name asterisks:** the live lineup marks a name with `*` if its spelling resembles a different name found in today's signups or archived teams. Hover or focus the mark for a suggested comparison. These are tentative hints, not proof, and are not shown to non-admin visitors or used to block someone. Existing Players Today flags remain unchanged.
-3. **Admin-only multiple-player registration groups:** the live lineup's Manage Players area shows each group of 2+ names registered together in one database transaction, with the names and (when the existing Show Browser Codes toggle is enabled) a short browser code. The admin view also summarizes multiple active names using the same browser, even across separate submissions. Members of a group have a `Group of N` badge. **The app does not know who operated the browser.** One shared browser can be used by several people, and these summaries only include *currently active player signups*. Older registrations with no device tracking cannot be grouped.
-4. Footers and asset version labels updated to **V1.22** in both homepage and kiosk.
+When three players register in one batch from one browser, V1.22 shows both
+"Registered together" and "Multiple signups from one browser" for the same
+three names. V1.23 hides the second box when every player was in the SAME
+submission. If a browser really submits two or more separate registrations,
+admins still see the useful "Separate signups from one browser" box.
+This is display-only and does not remove, merge, or block players.
 
-## Installation
+## Fix 2: Team numbering after Reset Day
 
-1. Back up your Supabase project (recommended).
-2. Supabase → SQL Editor: run **`supabase/v1.22_supabase_changes.txt`**. It adds an admin-only, read-only function and does not alter registrations, history, or PIN settings.
-3. Replace these FOUR repository files with those in **`github-pages/`**: `index.html`, `app.js`, `styles.css`, `kiosk.html`.
-4. Leave `config.js`, `kiosk.js`, and `kiosk.css` unchanged. Kiosk substitute highlighting uses modern CSS selectors inside `kiosk.html`; existing SUB badges remain visible in older browsers. Hard refresh the homepage and kiosk, and confirm **V1.22** at the bottom.
-5. Log in as admin, visit Live Team Lineup. Test with two names registered together and similarly spelled names (for example `José` / `Jose`) in a temporary event.
+The PIN-protected Next Team function previously calculated the next numbered
+team using the maximum across retained 30-day History. Example: old History
+contained Team 47, so today's Team 12 could generate Team 48. V1.23 changes
+that calculation to use ONLY the number of completed queue advances in the
+CURRENT session, starting replacement labels at Team 13, then 14, 15, etc.
+It will skip a conflicting manually added number rather than duplicate it.
 
-## Limitations / safety
+The migration also attempts a safe, limited repair of already-existing
+current-session auto-created replacement labels, using the existing
+completed_teams replacement_team_id link. It **only renames** current waiting
+replacement teams with numeric names beyond 12 when the desired label is not
+already assigned. Players, IDs, queue order, History, PIN, and substitute
+rules remain untouched. Conflicting or manually named teams are skipped.
 
-- The grouping lookup is available only to approved admins in Supabase Auth, and does not return raw device identifiers or registration tokens.
-- Grouping uses the existing `vb_registration_devices` transaction timestamp: multiple names inserted from one device in the same transaction are considered one submission. Separate submissions from the same browser are not automatically combined.
-- Browser identifiers cannot establish the human registrant's identity. The current signup form does not verify who typed a group of names.
-- The SQL migration and browser behavior have NOT been run against your live Supabase project. Do a manual test after installation.
-- No settings, players, teams, public signup permission, queue logic, or previous code are intentionally changed.
+## Install (order matters)
+
+1. Back up your Supabase project before a new SQL migration.
+2. Supabase -> SQL Editor: run `supabase/v1.23_team_numbering_fix.txt`.
+   This updates the internal Next Team routine and safely renames eligible
+   replacement teams; it does NOT advance the queue or reset the day.
+   If you see an exception about an unexpected existing implementation,
+   DO NOT force it: stop and share the error for a customized migration.
+3. GitHub: upload ONLY `github-pages/app.js`, `github-pages/index.html`,
+   and `github-pages/kiosk.html` to the repository root.
+4. Keep all other files, including `config.js`, `styles.css`, `kiosk.js`,
+   and `kiosk.css`, untouched.
+5. Refresh both pages, confirm the footer says V1.23.
+6. Test in a non-production Supabase clone: submit three names together
+   (one group box), submit another name from the same browser separately
+   (second box appears), reset the day, call Team 1, verify a new Team 13,
+   advance again to verify Team 14, and Previous restores the last team.
+
+## Verification scope
+
+This package is syntax-reviewed and has offline JS test cases.
+No SQL was run against your live Supabase database, and no active team was
+advanced or reset to test. The migration deliberately refuses an unexpected
+Next Team function body rather than overwriting it and risking History/Undo.
