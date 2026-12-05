@@ -127,6 +127,26 @@ function applyTheme(name) {
 }
 applyTheme('default');
 let admin = false, loading = false, saving = false, publicRotating = false;
+let maintenancePaused = false;
+let maintenanceAdminUnlocked = false;
+let maintenanceLoginOpen = false;
+function syncMaintenanceUI() {
+  if (!maintenancePaused || !admin) maintenanceAdminUnlocked=false;
+  const displayOverlay=maintenancePaused && !(admin && maintenanceAdminUnlocked);
+  $('maintenanceOverlay').classList.toggle('hidden',!displayOverlay);
+  $('maintenanceLoginForm').classList.toggle('hidden',!displayOverlay || !maintenanceLoginOpen || admin);
+  $('maintenanceAdminBanner').classList.toggle('hidden',!maintenancePaused || !admin || !maintenanceAdminUnlocked);
+  $('maintenancePauseBtn').classList.toggle('hidden',!admin || maintenancePaused);
+  $('maintenanceResumeBtn').classList.toggle('hidden',!admin || !maintenancePaused);
+  $('maintenanceHeaderToggle').classList.toggle('hidden',!admin);
+  $('maintenanceHeaderToggle').textContent=maintenancePaused?'▶ Resume Queue':'⛔ Pause Queue';
+  $('maintenanceAdminStatus').textContent=maintenancePaused ? '⛔ Paused: visitor changes blocked at the database.' : '● Queue active';
+  $('maintenanceAdminAccess').textContent=admin ? '⚙ Open admin controls (keep queue paused)' : '🔒 Admin sign in';
+  document.documentElement.classList.toggle('maintenance-locked',displayOverlay);
+  if (displayOverlay && document.activeElement && !$('maintenanceOverlay').contains(document.activeElement)) {
+    $('maintenanceAdminAccess').focus({preventScroll:true});
+  }
+}
 // Queue display preference lasts through live refreshes on the current page.
 let showAllFollowingTeams = false;
 let latestRead = 0;
@@ -543,7 +563,7 @@ function teamCard(team,isNext=false,place=1) {
 function renderPublic() {
   refreshLiveDuplicateHints();
   const signupEntry = $('openSignup');
-  if (signupEntry) {signupEntry.disabled=registrationClosed;signupEntry.title=registrationClosed?'Registration is closed for today':'';}
+  if (signupEntry) {signupEntry.disabled=registrationClosed || maintenancePaused;signupEntry.title=maintenancePaused?'Queue paused for admin maintenance':registrationClosed?'Registration is closed for today':'';}
 
   // Keep a selected team if it is still eligible while auto-refreshing.
   const chosen = $('teamChoice').value;
@@ -577,10 +597,10 @@ function renderPublic() {
   $('courtGrid').innerHTML = `<article class="court-card single-queue">
     <div class="court-top"><h3>🏐 Live team lineup</h3><span class="tag">${waiting.length} teams in line</span></div>
     <div class="hint">Next available court: ${courtNames || 'No courts configured'}</div>
-    ${registrationClosed ? '<div class="day-closed-banner" role="status">🔒 Registration is closed for today. See you next session!</div>' : ''}
+    ${maintenancePaused ? '<div class="day-closed-banner" role="status">⛔ ADMIN WORK IN PROGRESS — visitor changes paused</div>' : registrationClosed ? '<div class="day-closed-banner" role="status">🔒 Registration is closed for today. See you next session!</div>' : ''}
     <div class="public-court-actions top-queue-actions" role="group" aria-label="Queue controls">
-      ${button('↶ Previous Team','undo','queue','secondary',publicRotating)}
-      ${button('▶ Next Team','advance','queue','primary',publicRotating || !waiting.length || !courts.length)}
+      ${button('↶ Previous Team','undo','queue','secondary',publicRotating || maintenancePaused)}
+      ${button('▶ Next Team','advance','queue','primary',publicRotating || maintenancePaused || !waiting.length || !courts.length)}
     </div>
     ${!admin ? '<p class="hint queue-admin-hint">Next and Previous: enter the shared 4-digit court PIN. Admins can use both without a PIN.</p>' : ''}
     <div class="subtitle">UP NEXT</div>
@@ -977,7 +997,7 @@ async function load(forceAdminRender=false) {
       db.from('teams').select('*').order('queue_order'),
       db.from('players').select('*').order('created_at'),
       db.from('team_subs').select('id,team_id,name,preferred_position,source_player_id,created_at').order('created_at'),
-      db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,sub_restrictions_disabled').eq('id',true).single(),
+      db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,sub_restrictions_disabled,maintenance_paused').eq('id',true).single(),
       db.from('completed_teams').select('id,team_name,roster,completed_at').gte('completed_at',new Date(Date.now()-30*86400000).toISOString()).order('completed_at',{ascending:false}).limit(1000)
     ]);
     for (const result of results) if (result.error) throw result.error;
@@ -986,6 +1006,8 @@ async function load(forceAdminRender=false) {
     maxTeamSize = results[4].data.max_team_size;
     registrationClosed = results[4].data.registration_closed===true;
     subRestrictionsDisabled = results[4].data.sub_restrictions_disabled===true;
+    maintenancePaused = results[4].data.maintenance_paused===true;
+    syncMaintenanceUI();
     sessionStartedAt = results[4].data.session_started_at;
     showPlayerPositions = results[4].data.show_player_positions !== false;
     savedSiteTheme = results[4].data.site_theme || 'default';
@@ -1022,6 +1044,7 @@ async function checkAdmin() {
     else admin = !!result.data;
   }
   $('loginPanel').classList.toggle('hidden',admin);
+  syncMaintenanceUI();
   $('adminPanel').classList.toggle('hidden',!admin);
   $('logoutBtn').classList.toggle('hidden',!session);
   $('adminToggle').textContent = admin ? '⚙ Admin' : '⚙ Admin';
@@ -1565,7 +1588,7 @@ document.addEventListener('keydown',e=>{
   }
 });
 async function rotateQueue(action,pin=null){
-  if (!db || publicRotating) return;
+  if (!db || publicRotating || maintenancePaused) return;
   publicRotating=true;
   $('courtGrid').querySelectorAll('button[data-action]').forEach(button=>{button.disabled=true;});
   message('queueStatus',action==='advance'?'Advancing team…':'Restoring previous team…');
@@ -1592,7 +1615,7 @@ $('queuePinForm').addEventListener('submit',async e=>{
 // Next atomically archives the outgoing team and its roster; Previous restores the latest archive and roster.
 $('courtGrid').addEventListener('click', async event => {
   const target=event.target.closest('button[data-action]');
-  if(!target || !db || publicRotating)return;
+  if(!target || !db || publicRotating || maintenancePaused)return;
   const {action}=target.dataset;
   if(action!=='advance' && action!=='undo')return;
   if(!admin){openQueuePin(action,target);return;}
@@ -1680,6 +1703,65 @@ $('queueTab').addEventListener('click', () => showRosterTab('queue'));
 $('historyTab').addEventListener('click', () => showRosterTab('history'));
 $('attendanceTab').addEventListener('click', () => showRosterTab('attendance'));
 
+
+// Full-screen visitor lock; only Supabase-verified admins may open controls.
+$('maintenanceAdminAccess').addEventListener('click',()=>{
+  if(admin){
+    maintenanceAdminUnlocked=true;
+    maintenanceLoginOpen=false;
+    syncMaintenanceUI();
+    $('adminSection').classList.remove('hidden');
+    $('adminSection').scrollIntoView({block:'start'});
+  } else {
+    maintenanceLoginOpen=!maintenanceLoginOpen;
+    syncMaintenanceUI();
+    if(maintenanceLoginOpen)$('maintenanceEmail').focus({preventScroll:true});
+  }
+});
+$('maintenanceLoginForm').addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(!db)return;
+  $('maintenanceLoginStatus').textContent='Checking admin access…';
+  const result=await db.auth.signInWithPassword({email:$('maintenanceEmail').value.trim(),password:$('maintenancePassword').value});
+  if(result.error){$('maintenanceLoginStatus').textContent=result.error.message;return;}
+  await checkAdmin();
+  if(!admin){$('maintenanceLoginStatus').textContent='This account is not an approved queue admin.';return;}
+  $('maintenancePassword').value='';
+  maintenanceAdminUnlocked=true;
+  maintenanceLoginOpen=false;
+  syncMaintenanceUI();
+  $('adminSection').classList.remove('hidden');
+  $('adminSection').scrollIntoView({block:'start'});
+  await load(true);
+});
+// Keep keyboard navigation inside the maintenance lock screen.
+document.addEventListener('keydown',event=>{
+  const lock=$('maintenanceOverlay');
+  if(lock.classList.contains('hidden') || event.key!=='Tab')return;
+  const targets=[...lock.querySelectorAll('button:not([disabled]),input:not([disabled])')].filter(el=>el.getClientRects().length);
+  if(!targets.length)return;
+  const first=targets[0],last=targets.at(-1);
+  if(event.shiftKey && (document.activeElement===first||!lock.contains(document.activeElement))){event.preventDefault();last.focus();}
+  else if(!event.shiftKey && (document.activeElement===last||!lock.contains(document.activeElement))){event.preventDefault();first.focus();}
+},true);
+$('maintenanceBannerReopen').addEventListener('click',()=>{
+  maintenanceAdminUnlocked=false;
+  syncMaintenanceUI();
+});
+async function setMaintenancePaused(value){
+  if(!admin || saving)return;
+  if(value && !confirm('PAUSE ALL VISITOR CHANGES? A full-screen red warning will cover both the homepage and kiosk. Admins may still correct the queue.'))return;
+  const done=await runAdmin(()=>rpc('vb_admin_set_maintenance_paused',{p_paused:value}),value?'Queue PAUSED. Full-screen warning is active.':'Queue RESUMED. Visitor changes are available.');
+  if(done){
+    maintenanceAdminUnlocked=value;
+    maintenanceLoginOpen=false;
+    syncMaintenanceUI();
+  }
+}
+$('maintenancePauseBtn').addEventListener('click',()=>void setMaintenancePaused(true));
+$('maintenanceResumeBtn').addEventListener('click',()=>void setMaintenancePaused(false));
+$('maintenanceHeaderToggle').addEventListener('click',()=>void setMaintenancePaused(!maintenancePaused));
+
 $('adminToggle').addEventListener('click',() => {
   $('adminSection').classList.toggle('hidden');
   if (!$('adminSection').classList.contains('hidden')) {
@@ -1706,6 +1788,7 @@ $('loginForm').addEventListener('submit',async event => {
 $('logoutBtn').addEventListener('click',async() => {
   if (!db) return;
   await db.auth.signOut();
+  maintenanceAdminUnlocked=false;
   await checkAdmin();
 });
 

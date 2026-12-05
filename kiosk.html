@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#101827">
   <meta name="description" content="Fullscreen-ready Intermediate Court Queue kiosk showing the first team, the next two teams and their players, and 4-digit PIN-controlled Next and Previous buttons.">
   <title>Intermediate Court Queue · Kiosk</title>
-  <link rel="stylesheet" href="styles.css?v=V1.23">
-  <link rel="stylesheet" href="kiosk.css?v=V1.23">
-  <!-- V1.23: Highlight existing SUB labels without modifying kiosk.js or kiosk.css. -->
+  <link rel="stylesheet" href="styles.css?v=V1.24">
+  <link rel="stylesheet" href="kiosk.css?v=V1.24">
+  <!-- V1.24: Highlight existing SUB labels without modifying kiosk.js or kiosk.css. -->
   <style>
     .kiosk-person:has(.kiosk-sub){background:#fff0ad!important;border:2px solid #c28c08!important;color:#4b3302!important}
     .kiosk-person:has(.kiosk-sub) .kiosk-name{color:#4b3302!important}
@@ -22,6 +22,7 @@
 </head>
 <body class="kiosk-page">
   <div class="kiosk-frame">
+    <div id="kioskMaintenanceBanner" class="maintenance-admin-banner hidden" role="status">⛔ ADMIN WORK IN PROGRESS — queue paused <button type="button" id="kioskMaintenanceReopen">Show notice</button></div>
     <header class="kiosk-header">
       <div class="kiosk-brand">
         <div class="kiosk-icon" aria-hidden="true">🏐</div>
@@ -31,7 +32,7 @@
         </div>
       </div>
       <div class="kiosk-utilities"><button id="kioskOpenWifi" class="kiosk-utility-btn" type="button" aria-haspopup="dialog" aria-controls="kioskWifiOverlay">📶 Wi-Fi</button>
-        <span class="kiosk-connection" id="kioskConnection" role="status" aria-live="polite">◌ Connecting</span><button id="kioskResumeDay" class="kiosk-utility-btn kiosk-resume-day" type="button" hidden>↻ Resume Day</button><button id="kioskAdminToggle" class="kiosk-utility-btn" type="button">🔒 Admin sign in</button>
+        <span class="kiosk-connection" id="kioskConnection" role="status" aria-live="polite">◌ Connecting</span><button id="kioskResumeDay" class="kiosk-utility-btn kiosk-resume-day" type="button" hidden>↻ Resume Day</button><button id="kioskMaintenanceToggle" class="kiosk-utility-btn" type="button" hidden>⛔ Pause Queue</button><button id="kioskAdminToggle" class="kiosk-utility-btn" type="button">🔒 Admin sign in</button>
         <button id="fullscreenBtn" class="kiosk-utility-btn" type="button" hidden>⛶ Fullscreen</button>
         <a class="kiosk-utility-btn" href="https://farikolninja97.github.io/vb-signup/" aria-label="Return to signup homepage">⌂ Home</a>
       </div>
@@ -83,8 +84,9 @@
         <p class="kiosk-login-error" id="kioskLoginStatus" role="status"></p>
       </section>
     </div>
-    <footer class="kiosk-footer"><span id="kioskUpdated">Waiting for latest queue</span><span id="kioskPositionMode" aria-live="polite">Checking position visibility…</span><span>Current Version: <strong>V1.23</strong></span></footer>
+    <div id="kioskMaintenanceOverlay" class="maintenance-screen hidden" role="dialog" aria-modal="true" aria-labelledby="kioskMaintenanceTitle" aria-describedby="kioskMaintenanceDescription" tabindex="-1"><div class="maintenance-screen-inner"><div class="maintenance-warning-icon" aria-hidden="true">⛔</div><div class="maintenance-stripe">ADMIN WORK IN PROGRESS</div><h1 id="kioskMaintenanceTitle">ADMIN WORK<br>IN PROGRESS</h1><p id="kioskMaintenanceDescription">Queue is temporarily paused. No signups, substitutes, leaves or queue changes can be made.</p><div class="maintenance-stripe">PLEASE WAIT FOR AN ADMIN</div><button type="button" id="kioskMaintenanceAdminAccess" class="maintenance-access">🔒 Admin sign in / Manage queue</button></div></div>
+    <footer class="kiosk-footer"><span id="kioskUpdated">Waiting for latest queue</span><span id="kioskPositionMode" aria-live="polite">Checking position visibility…</span><span>Current Version: <strong>V1.24</strong></span></footer>
   </div>
-  <script type="module" src="kiosk.js?v=V1.23"></script>
+  <script type="module" src="kiosk.js?v=V1.24"></script>
 </body>
 </html>

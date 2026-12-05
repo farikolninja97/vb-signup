@@ -17,6 +17,20 @@ let channel = null;
 let isLive = false;
 let busy = false;
 let kioskAdmin = false;
+let kioskMaintenancePaused = false;
+let kioskMaintenanceUnlocked = false;
+function syncKioskMaintenanceUI(){
+  if(!kioskMaintenancePaused || !kioskAdmin)kioskMaintenanceUnlocked=false;
+  const showOverlay=kioskMaintenancePaused && !(kioskAdmin && kioskMaintenanceUnlocked);
+  $('kioskMaintenanceOverlay').classList.toggle('hidden',!showOverlay);
+  $('kioskMaintenanceBanner').classList.toggle('hidden',!kioskMaintenancePaused || !kioskAdmin || !kioskMaintenanceUnlocked);
+  const toggle=$('kioskMaintenanceToggle');
+  toggle.hidden=!kioskAdmin;
+  toggle.textContent=kioskMaintenancePaused?'▶ Resume Queue':'⛔ Pause Queue';
+  toggle.disabled=busy;
+  $('kioskMaintenanceAdminAccess').textContent=kioskAdmin?'⚙ View kiosk controls (keep paused)':'🔒 Admin sign in';
+  document.documentElement.classList.toggle('maintenance-locked',showOverlay);
+}
 let isLoading = false;
 let needsAnotherLoad = false;
 let reloadTimer = null;
@@ -54,10 +68,11 @@ function updateKioskDayControls() {
   label.dataset.state=registrationClosed?'closed':'open';
 }
 function showActions() {
-  $('kioskPrevious').disabled = busy || !db || !hasHistory;
-  $('kioskNext').disabled = busy || !db || waiting.length === 0;
+  $('kioskPrevious').disabled = busy || !db || kioskMaintenancePaused || !hasHistory;
+  $('kioskNext').disabled = busy || !db || kioskMaintenancePaused || waiting.length === 0;
   $('kioskNext').innerHTML = 'Next Team <span class="kiosk-action-icon" aria-hidden="true">▶</span>';
   updateKioskDayControls();
+  syncKioskMaintenanceUI();
 }
 function renderFollowingTeams() {
   const upcoming = waiting.slice(1, 3);
@@ -128,7 +143,7 @@ async function load() {
       db.from('teams').select('id,name,status,queue_order,created_at').eq('status','waiting').order('queue_order'),
       db.from('players').select('id,team_id,name,preferred_position,created_at').order('created_at'),
       db.from('team_subs').select('id,team_id,name,preferred_position,created_at').order('created_at'),
-      db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at').eq('id',true).maybeSingle(),
+      db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,maintenance_paused').eq('id',true).maybeSingle(),
       db.from('completed_teams').select('id,team_name,roster,completed_at').order('id',{ascending:false}).limit(1)
     ]);
     for (const result of results) if (result.error) throw result.error;
@@ -152,6 +167,8 @@ async function load() {
     hasHistory = Boolean(previousTeam);
     maxSize = Number(settings.data?.max_team_size) || 6;
     registrationClosed = settings.data?.registration_closed === true;
+    kioskMaintenancePaused = settings.data?.maintenance_paused === true;
+    syncKioskMaintenanceUI();
     updateKioskDayControls();
     showPlayerPositions = settings.data?.show_player_positions === true;
     document.documentElement.dataset.positions = showPlayerPositions ? 'visible' : 'hidden';
@@ -261,14 +278,14 @@ $('kioskPinForm').addEventListener('submit',async event=>{
   finally {submit.disabled=false;}
 });
 async function rotate(which){
-  if(!db||busy)return;
+  if(!db||busy||kioskMaintenancePaused)return;
   if(which==='advance'&&!waiting.length)return;
   if(which==='undo'&&!hasHistory)return;
   if(!kioskAdmin){openKioskPin(which);return;}
   try {await runKioskRotation(which,null);} catch(_){}
 }
 async function runKioskRotation(which,code){
-  if(!db||busy)return;
+  if(!db||busy||kioskMaintenancePaused)return;
   busy=true;
   showActions();
   status(which==='advance'?'Moving to the next team…':'Restoring previous team…');
@@ -298,6 +315,7 @@ async function checkKioskAdmin() {
     }
   }
   $('kioskAdminToggle').textContent = kioskAdmin ? '🔓 Admin · Sign out' : '🔒 Admin sign in';
+  syncKioskMaintenanceUI();
   updateKioskDayControls();
   showActions();
 }
@@ -310,6 +328,7 @@ $('kioskAdminToggle').addEventListener('click',async()=>{
     if (!confirm('Sign out of admin access on this tablet?')) return;
     const result = await db.auth.signOut();
     if (result.error) {status(result.error.message,true);return;}
+    kioskMaintenanceUnlocked=false;
     await checkKioskAdmin();
     status('Signed out. Players can use the shared PIN to control the queue.');
     return;
@@ -335,6 +354,8 @@ $('kioskLoginForm').addEventListener('submit',async event=>{
     await checkKioskAdmin();
     if (!kioskAdmin) throw new Error('This account is not listed in admin_users.');
     $('kioskAdminPassword').value='';
+    if(kioskMaintenancePaused)kioskMaintenanceUnlocked=true;
+    syncKioskMaintenanceUI();
     $('kioskLoginStatus').textContent='';
     closeKioskLogin();
     status('Admin connected. Next and Previous are available without a PIN.');
@@ -349,6 +370,39 @@ document.addEventListener('keydown',event=>{
 if (db) {
   db.auth.onAuthStateChange(()=>setTimeout(()=>{void checkKioskAdmin();},0));
 }
+$('kioskMaintenanceAdminAccess').addEventListener('click',()=>{
+  if(kioskAdmin){
+    kioskMaintenanceUnlocked=true;
+    syncKioskMaintenanceUI();
+  } else {
+    // Existing admin login dialog is above the red full-screen overlay.
+    $('kioskAdminToggle').click();
+  }
+});
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Tab'||$('kioskMaintenanceOverlay').classList.contains('hidden')||!$('kioskLoginOverlay').hidden)return;
+  event.preventDefault();
+  $('kioskMaintenanceAdminAccess').focus({preventScroll:true});
+},true);
+$('kioskMaintenanceReopen').addEventListener('click',()=>{
+  kioskMaintenanceUnlocked=false;
+  syncKioskMaintenanceUI();
+});
+$('kioskMaintenanceToggle').addEventListener('click',async()=>{
+  if(!db||!kioskAdmin||busy)return;
+  const next=!kioskMaintenancePaused;
+  if(next&&!confirm('Pause all visitor queue changes? Both screens will display ADMIN WORK IN PROGRESS.'))return;
+  busy=true;
+  showActions();
+  try{
+    const {error}=await db.rpc('vb_admin_set_maintenance_paused',{p_paused:next});
+    if(error)throw error;
+    kioskMaintenanceUnlocked=next;
+    await load();
+    status(next?'Queue paused for admin work.':'Queue resumed.');
+  }catch(error){status('Could not change maintenance mode: '+(error?.message||'Unknown error'),true);}
+  finally{busy=false;showActions();}
+});
 $('kioskResumeDay').addEventListener('click',async()=>{
   if(!db || !kioskAdmin || !registrationClosed || busy) return;
   if(!confirm('Reopen player and substitute signup for the SAME day? Existing teams and History will remain unchanged.')) return;

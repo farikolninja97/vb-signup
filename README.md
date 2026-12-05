@@ -1,53 +1,36 @@
-# Intermediate Court Queue V1.23 — Registration group cleanup and team numbering fix
+# Intermediate Court Queue — V1.24: Full-Screen Admin Maintenance Mode
 
-**Base: V1.22.** Update-only package. Do not overwrite your configured `config.js`.
+**Base:** V1.23, after all earlier migrations. This is a delta/update-only ZIP.
 
-## Fix 1: Duplicate admin messages in the live lineup
+## What's new
 
-When three players register in one batch from one browser, V1.22 shows both
-"Registered together" and "Multiple signups from one browser" for the same
-three names. V1.23 hides the second box when every player was in the SAME
-submission. If a browser really submits two or more separate registrations,
-admins still see the useful "Separate signups from one browser" box.
-This is display-only and does not remove, merge, or block players.
+- Signed-in admins can **Pause Queue** or **Resume Queue** using the top-right shortcut or **Admin Controls → Queue maintenance**. The kiosk also has an admin-only Pause/Resume control.
+- Pausing immediately sets `queue_settings.maintenance_paused` in Supabase. Both pages show a **FULL-SCREEN RED** "ADMIN WORK IN PROGRESS" message on phones, tablets, and desktop screens, covering the roster and Next/Previous buttons.
+- The screen includes **Admin sign in / Manage queue**. Approved admins can temporarily dismiss the overlay *on their own device* to correct players, teams, court assignments, etc. A sticky red maintenance banner remains visible to admins. Visitors **cannot dismiss** the full-screen overlay. Resuming removes both overlay and admin banner for everyone after refresh.
+- While paused, database triggers prohibit **visitor** inserts/updates/deletes of players, substitutes, teams, courts, and completed History—even from outdated open browser tabs or PIN-protected queue functions. Direct public updates to queue settings are also blocked. Verified admins can still make corrections.
+- The pause does **not** reset the current queue, delete players, modify the four-digit PIN, or erase History. An accidental browser reload does **not** resume the session. Pause status is stored in Supabase.
+- Only the shared stylesheet is changed (`styles.css`). `kiosk.css` and `config.js` are unchanged.
 
-## Fix 2: Team numbering after Reset Day
+## Installation (IMPORTANT ORDER)
 
-The PIN-protected Next Team function previously calculated the next numbered
-team using the maximum across retained 30-day History. Example: old History
-contained Team 47, so today's Team 12 could generate Team 48. V1.23 changes
-that calculation to use ONLY the number of completed queue advances in the
-CURRENT session, starting replacement labels at Team 13, then 14, 15, etc.
-It will skip a conflicting manually added number rather than duplicate it.
+1. **Back up your Supabase database.** Ensure V1.23 and its earlier migrations are installed.
+2. In **Supabase → SQL Editor**, execute the entire contents of `supabase/v1.24_maintenance_pause.txt` **before** updating the website. Installing the migration leaves the current queue **UNPAUSED** and does not change rosters, History, or PIN.
+3. Upload the **five changed files** in `github-pages/` to the **root** of your GitHub repository `farikolninja97/vb-signup`:
+   `app.js`, `index.html`, `styles.css`, `kiosk.js`, `kiosk.html`.
+4. **Preserve** your existing `config.js` and `kiosk.css`; neither is included in this ZIP.
+5. Refresh the homepage and kiosk (hard-refresh as needed) and confirm footer version **V1.24**.
+6. Log in as admin → click **Pause Queue**. Check the full-screen red message on another phone and the kiosk. Try signing up from a separate visitor device: it should fail while paused. Test admin sign-in using the overlay; then click **Resume Queue** as admin to restore visitor access.
 
-The migration also attempts a safe, limited repair of already-existing
-current-session auto-created replacement labels, using the existing
-completed_teams replacement_team_id link. It **only renames** current waiting
-replacement teams with numeric names beyond 12 when the desired label is not
-already assigned. Players, IDs, queue order, History, PIN, and substitute
-rules remain untouched. Conflicting or manually named teams are skipped.
+## Operational notes
 
-## Install (order matters)
-
-1. Back up your Supabase project before a new SQL migration.
-2. Supabase -> SQL Editor: run `supabase/v1.23_team_numbering_fix.txt`.
-   This updates the internal Next Team routine and safely renames eligible
-   replacement teams; it does NOT advance the queue or reset the day.
-   If you see an exception about an unexpected existing implementation,
-   DO NOT force it: stop and share the error for a customized migration.
-3. GitHub: upload ONLY `github-pages/app.js`, `github-pages/index.html`,
-   and `github-pages/kiosk.html` to the repository root.
-4. Keep all other files, including `config.js`, `styles.css`, `kiosk.js`,
-   and `kiosk.css`, untouched.
-5. Refresh both pages, confirm the footer says V1.23.
-6. Test in a non-production Supabase clone: submit three names together
-   (one group box), submit another name from the same browser separately
-   (second box appears), reset the day, call Team 1, verify a new Team 13,
-   advance again to verify Team 14, and Previous restores the last team.
+- **Paused is not End Day:** Pause freezes visitor modifications without permanently closing that day's registration. When resumed, the prior registration-closed state remains as it was.
+- Public pages listen for the existing real-time queue updates and have a **60-second refresh fallback**. Supabase blocks visitor writes as soon as the pause transaction commits even if their page has not refreshed yet.
+- Kiosk Admin sign-in remains through Supabase Auth; knowing the shared 4-digit **queue PIN alone cannot bypass** maintenance mode.
+- During a long maintenance pause, automated cleanup jobs that use non-admin credentials may be deferred until after resume.
+- Pause is enforced for visitor writes to queue/roster/court/history tables and queue settings. Admin login/settings unrelated to lineup data remain usable.
 
 ## Verification scope
 
-This package is syntax-reviewed and has offline JS test cases.
-No SQL was run against your live Supabase database, and no active team was
-advanced or reset to test. The migration deliberately refuses an unexpected
-Next Team function body rather than overwriting it and risking History/Undo.
+- JavaScript syntax checks on main and kiosk scripts, DOM control-ID/handler checks, and ZIP integrity checks.
+- Full-screen overlay CSS measured in isolated Chromium renders at **390×844, 844×390, and 1280×800** on both pages, including iPhone-sized portrait and landscape.
+- **Not run against your live Supabase database.** Execute the migration and check an actual guest-device signup, Next/Previous PIN restriction, admin bypass and Resume Day in a test environment before event use.
