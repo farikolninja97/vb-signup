@@ -16,6 +16,7 @@ const db = configured ? createClient(SUPABASE_URL,SUPABASE_ANON_KEY) : null;
 
 let courts = [], teams = [], players = [], subs = [], completed = [], maxTeamSize = 6;
 let registrationClosed = false;
+let subRestrictionsDisabled = false;
 let sessionStartedAt = null;
 let blockedPeople = [];
 // These are pseudonymous browser-registration hash prefixes, NOT hardware IDs.
@@ -308,6 +309,8 @@ $('disableRingtone').addEventListener('click', () => {
 updateRingtoneButton();
 
 const pendingDestinations = new Map();
+const pendingLivePlayerDestinations = new Map();
+const pendingLiveTeamCourts = new Map();
 const sortTeams = values => [...values].sort((a,b) =>
   Number(a.queue_order) - Number(b.queue_order) ||
   a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
@@ -359,26 +362,29 @@ function subFormHtml(team) {
   if (count >= maxTeamSize) return '<p class="sub-full">This team is full. No subs needed.</p>';
   if (subDraft.teamId !== team.id) subDraft = {open:false,playerId:'',teamId:team.id};
   const opening = openingTeamCount() < 4;
+  const unrestricted = subRestrictionsDisabled;
   const waiting = sortTeams(teams.filter(item => item.status === 'waiting'));
   const eligible = players.filter(player =>
-    Boolean(ownedPlayers[player.id]) && (opening ? myTeamRank(player,waiting) > 1 : myTeamRank(player,waiting) > 3) &&
+    Boolean(ownedPlayers[player.id]) && (unrestricted || (opening ? myTeamRank(player,waiting) > 1 : myTeamRank(player,waiting) > 3)) &&
     !subs.some(sub=>sub.source_player_id===player.id)
   );
   const choices = eligible.map(player=>`<option value="${safe(player.id)}" ${player.id===subDraft.playerId?'selected':''}>${safe(player.name)} · ${safe(teamById(player.team_id)?.name || 'Team')}</option>`).join('');
-  const anyNew = opening;
+  const anyNew = opening || unrestricted;
   const validChoices = eligible.map(p=>p.id);
   if (anyNew) validChoices.push('__new__');
   if (!validChoices.includes(subDraft.playerId)) subDraft.playerId = eligible[0]?.id || (anyNew ? '__new__' : '');
-  const explanation = opening
+  const explanation = unrestricted
+    ? 'Admin has disabled queue-distance and registered-team sub restrictions for this session. Team size, duplicate-name protection and registration closure still apply.'
+    : opening
     ? `Opening four teams: the usual registration and queue-distance sub restrictions are waived (${openingTeamCount()}/4 teams have gone on). Your team still needs an open spot.`
     : 'You must already be signed up on a team at least three positions behind first. Use the device where you signed up.';
   return `<div class="sub-volunteer">
     <label class="sub-toggle"><input id="subOptIn" type="checkbox" ${subDraft.open?'checked':''} ${!validChoices.length?'disabled':''} /> <span><strong>I'd like to sub for this team</strong><small>${maxTeamSize-count} open ${maxTeamSize-count===1?'spot':'spots'} available</small></span></label>
     <p class="hint">${explanation}</p>
-    ${!validChoices.length ? '<p class="sub-ineligible">No eligible signups on this device. Your team must be farther back in line.</p>' : ''}
+    ${!validChoices.length ? '<p class="sub-ineligible">No eligible signups on this device under the current rules.</p>' : ''}
     ${subDraft.open && validChoices.length ? `<form id="subForm" class="sub-fields">
-      <label>Who is substituting?<select id="subPlayerChoice" name="subPlayerChoice" required>${choices}${opening ? `<option value="__new__" ${subDraft.playerId==='__new__'?'selected':''}>Someone not signed up yet</option>` : ''}</select></label>
-      ${opening && subDraft.playerId==='__new__' ? '<label>Substitute name<input id="subNewName" maxlength="60" autocomplete="name" placeholder="Enter name" required></label>' : ''}
+      <label>Who is substituting?<select id="subPlayerChoice" name="subPlayerChoice" required>${choices}${anyNew ? `<option value="__new__" ${subDraft.playerId==='__new__'?'selected':''}>Someone not signed up yet</option>` : ''}</select></label>
+      ${anyNew && subDraft.playerId==='__new__' ? '<label>Substitute name<input id="subNewName" maxlength="60" autocomplete="name" placeholder="Enter name" required></label>' : ''}
       <button class="primary" type="submit">Add me as a sub</button>
       <p class="message" id="subStatus" role="status"></p>
     </form>` : ''}
@@ -397,6 +403,47 @@ function ownedTeamActions(team,members,volunteers) {
     ${owned.map(entry=>`<div class="queue-my-team-entry"><span>${safe(entry.name)}${entry.kind==='sub'?' · SUB':''}</span><button type="button" class="secondary small queue-leave-button" data-leave-kind="${entry.kind}" data-leave-id="${safe(entry.id)}" ${selfLeaving?'disabled':''} aria-label="${entry.kind==='sub'?'Leave substitute spot':'Leave team'} for ${safe(entry.name)} on ${safe(team.name)}">${entry.kind==='sub'?'Leave Sub Spot':'Leave Team'}</button></div>`).join('')}
   </div>`;
 }
+function liveDestinationOptions(player) {
+  const waiting = sortTeams(teams.filter(t=>t.status==='waiting'));
+  const selection=pendingLivePlayerDestinations.get(player.id) || player.team_id;
+  return waiting.map(t=>{
+    const full=teamCount(t)>=maxTeamSize && t.id!==player.team_id;
+    return `<option value="${safe(t.id)}" ${selection===t.id?'selected':''} ${full?'disabled':''}>${safe(t.name)} (${teamCount(t)}/${maxTeamSize}${full?' full':''})</option>`;
+  }).join('');
+}
+function livePlayerManagement(team,members,volunteers) {
+  if(!admin) return '';
+  const playerRows=members.map(player=>`<div class="live-admin-player-row">
+    <span class="live-admin-player-name">${safe(player.name)}</span>
+    <label class="sr-only" for="liveMovePlayer-${safe(player.id)}">Move ${safe(player.name)} to team</label>
+    <select id="liveMovePlayer-${safe(player.id)}" data-live-player-choice="${safe(player.id)}" aria-label="Move ${safe(player.name)} to team">${liveDestinationOptions(player)}</select>
+    <button type="button" class="secondary small" data-live-action="move-player" data-id="${safe(player.id)}" title="Move selected player to chosen team">Move</button>
+    <button type="button" class="danger small" data-live-action="remove-player" data-id="${safe(player.id)}" title="Remove this player from the queue">Remove</button>
+  </div>`).join('');
+  const subRows=volunteers.map(sub=>`<div class="live-admin-player-row">
+    <span class="live-admin-player-name">${safe(sub.name)} <span class="sub-tag">SUB</span></span>
+    <button type="button" class="danger small" data-live-action="remove-sub" data-id="${safe(sub.id)}">Remove sub</button>
+  </div>`).join('');
+  return `<section class="live-admin-roster" aria-label="Admin roster controls for ${safe(team.name)}">
+    <div class="live-admin-heading">⚙ Admin · Manage players</div>
+    ${playerRows || (!volunteers.length ? '<p class="hint">No players in this team.</p>':'' )}${subRows}
+  </section>`;
+}
+function liveTeamManagement(team) {
+  if(!admin) return '';
+  const choice=pendingLiveTeamCourts.has(team.id)?pendingLiveTeamCourts.get(team.id):(team.court_id||'');
+  const options=`<option value="" ${!choice?'selected':''}>Unassigned</option>`+sortCourts(courts).map(c=>
+    `<option value="${safe(c.id)}" ${choice===c.id?'selected':''}>${safe(c.name)}</option>`).join('');
+  return `<section class="live-team-management" aria-label="Admin controls for ${safe(team.name)}">
+    <div class="live-admin-heading">⚙ Admin · Move team</div>
+    <label class="sr-only" for="liveCourt-${safe(team.id)}">Destination court for ${safe(team.name)}</label>
+    <select id="liveCourt-${safe(team.id)}" data-live-court-choice="${safe(team.id)}">${options}</select>
+    <button type="button" class="secondary small" data-live-action="move-team-court" data-id="${safe(team.id)}">Move Court</button>
+    <button type="button" class="secondary small" data-live-action="move-team-up" data-id="${safe(team.id)}" aria-label="Move ${safe(team.name)} forward in queue">↑ Earlier</button>
+    <button type="button" class="secondary small" data-live-action="move-team-down" data-id="${safe(team.id)}" aria-label="Move ${safe(team.name)} back in queue">↓ Later</button>
+  </section>`;
+}
+
 function teamCard(team,isNext=false,place=1) {
   const items = roster(team);
   const standIns = teamSubs(team);
@@ -412,6 +459,8 @@ function teamCard(team,isNext=false,place=1) {
         ...standIns.map(sub=>`<span class="roster-chip">${playerHtml(sub)} <span class="sub-tag">SUB</span></span>`)
       ].join(''):'<span class="roster-empty">No players signed up yet</span>'}</div>
       ${ownedTeamActions(team,items,standIns)}
+      ${livePlayerManagement(team,items,standIns)}
+      ${liveTeamManagement(team)}
       ${isNext?subFormHtml(team):''}
     </div>
   </div>`;
@@ -753,7 +802,7 @@ async function loadAdminDeviceData() {
     adminDeviceCodes.clear();
     adminDeviceBlocks=[];
     renderBlockedDevices();
-    message('adminStatus','Browser management unavailable: '+explain(error)+' Run V1.20 Supabase changes TXT.',true);
+    message('adminStatus','Browser management unavailable: '+explain(error)+' Run V1.21 Supabase changes TXT.',true);
   }
 }
 function updateDayControls() {
@@ -775,6 +824,7 @@ function renderAdmin() {
 
   $('maxTeamSize').value = String(maxTeamSize);
   $('showPlayerPositions').checked = showPlayerPositions;
+  $('disableSubRestrictions').checked = subRestrictionsDisabled;
   $('adminShowDeviceCodes').checked = showAdminDeviceCodes;
   const choices = '<option value="">Unassigned</option>' + sortCourts(courts)
     .map(court => `<option value="${safe(court.id)}">${safe(court.name)}</option>`).join('');
@@ -787,11 +837,9 @@ function renderAdmin() {
 
   $('adminTeams').innerHTML = sortTeams(teams).map(team => `
     <div class="admin-team"><h4>${teamTitle(team)} <span class="hint">· ${safe(team.status)}</span></h4>
-      <div class="actions"><select aria-label="Destination court for ${safe(team.name)}" data-team-court="${safe(team.id)}">${choices}</select>
-        ${button('Move court','moveTeam',team.id)}${button('Rename','editTeam',team.id)}
-        ${button('↑','up',team.id)}${button('↓','down',team.id)}
+      <div class="actions">${button('Rename','editTeam',team.id)}
         ${button('Wait','wait',team.id)}${button('Remove team','deleteTeam',team.id,'danger')}
-      </div></div>`).join('') || '<div class="empty">No teams configured.</div>';
+      </div><p class="hint">Move court or change queue order directly from Live team lineup.</p></div>`).join('') || '<div class="empty">No teams configured.</div>';
   document.querySelectorAll('[data-team-court]').forEach(select => {
     const team = teamById(select.dataset.teamCourt);
     const target = pendingDestinations.has(team.id) ? pendingDestinations.get(team.id) : (team.court_id || '');
@@ -803,7 +851,9 @@ function renderAdmin() {
     <div class="admin-team"><strong>${safe(player.name)}</strong> ${adminDeviceCodeMarkup('player',player.id)}
       <span class="hint">${showPlayerPositions && player.preferred_position && player.preferred_position !== 'Flexible / Any' ? `· ${safe(player.preferred_position)} · ` : '· '}${safe(teamById(player.team_id)?.name || 'Unknown team')}</span>
       <div class="actions">${button('Rename','renamePlayer',player.id)}
-        ${button('Change position','editPosition',player.id)}${button('Move to team','movePlayer',player.id)}
+        ${button('Change position','editPosition',player.id)}
+        <select aria-label="Move ${safe(player.name)} to team" data-live-player-choice="${safe(player.id)}">${liveDestinationOptions(player)}</select>
+        ${button('Move','movePlayer',player.id)}
         ${button('Remove','deletePlayer',player.id,'danger')}${button('Block Name','blockPlayer',player.id,'danger')}
         ${adminDeviceBanButton('player',player.id)}</div></div>`
   ).join('') || '<div class="empty">No players signed up.</div>';
@@ -840,7 +890,7 @@ async function load(forceAdminRender=false) {
       db.from('teams').select('*').order('queue_order'),
       db.from('players').select('*').order('created_at'),
       db.from('team_subs').select('id,team_id,name,preferred_position,source_player_id,created_at').order('created_at'),
-      db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at').eq('id',true).single(),
+      db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,sub_restrictions_disabled').eq('id',true).single(),
       db.from('completed_teams').select('id,team_name,roster,completed_at').gte('completed_at',new Date(Date.now()-30*86400000).toISOString()).order('completed_at',{ascending:false}).limit(1000)
     ]);
     for (const result of results) if (result.error) throw result.error;
@@ -848,6 +898,7 @@ async function load(forceAdminRender=false) {
     [courts,teams,players,subs] = results.slice(0,4).map(result => result.data);
     maxTeamSize = results[4].data.max_team_size;
     registrationClosed = results[4].data.registration_closed===true;
+    subRestrictionsDisabled = results[4].data.sub_restrictions_disabled===true;
     sessionStartedAt = results[4].data.session_started_at;
     showPlayerPositions = results[4].data.show_player_positions !== false;
     savedSiteTheme = results[4].data.site_theme || 'default';
@@ -1306,7 +1357,7 @@ $('courtGrid').addEventListener('submit',async event => {
   event.preventDefault();
   const submit=event.target.querySelector('button[type=submit]');
   const opening=openingTeamCount()<4;
-  const joiningNew=opening && subDraft.playerId==='__new__';
+  const joiningNew=(opening || subRestrictionsDisabled) && subDraft.playerId==='__new__';
   const original=joiningNew ? null : players.find(player=>player.id===subDraft.playerId);
   let subName, token, sourceId=null;
   try {
@@ -1318,7 +1369,7 @@ $('courtGrid').addEventListener('submit',async event => {
       if (!original || !ownedPlayers[original.id]) throw new Error('Choose a signup registered from this device.');
       const waiting=sortTeams(teams.filter(t=>t.status==='waiting'));
       const rank=myTeamRank(original,waiting);
-      if (rank===1 || (!opening && rank<=3)) throw new Error('Your team is too close to the front to sub for this team.');
+      if (rank===1 || (!opening && !subRestrictionsDisabled && rank<=3)) throw new Error('Your team is too close to the front to sub for this team.');
       if (subs.some(sub=>sub.source_player_id===original.id)) throw new Error('You already have an active substitute spot.');
       subName=original.name;
       token=ownedPlayers[original.id];
@@ -1462,6 +1513,68 @@ $('courtGrid').addEventListener('click', async event => {
   catch(_) { /* rotateQueue displays the error in the public queue status. */ }
 });
 
+$('courtGrid').addEventListener('change',event=>{
+  const playerSelect=event.target.closest('select[data-live-player-choice]');
+  if(playerSelect && admin)pendingLivePlayerDestinations.set(playerSelect.dataset.livePlayerChoice,playerSelect.value);
+  const courtSelect=event.target.closest('select[data-live-court-choice]');
+  if(courtSelect && admin)pendingLiveTeamCourts.set(courtSelect.dataset.liveCourtChoice,courtSelect.value);
+});
+$('adminSection').addEventListener('change',event=>{
+  const playerSelect=event.target.closest('select[data-live-player-choice]');
+  if(playerSelect && admin)pendingLivePlayerDestinations.set(playerSelect.dataset.livePlayerChoice,playerSelect.value);
+});
+$('courtGrid').addEventListener('click',async event=>{
+  const control=event.target.closest('button[data-live-action]');
+  if(!control || !admin || saving || !db)return;
+  const {liveAction:action,id}=control.dataset;
+  const person=players.find(p=>p.id===id);
+  const sub=subs.find(p=>p.id===id);
+  const team=teamById(id);
+  const report=async (operation,success)=>{
+    const okay=await runAdmin(operation,success);
+    message('queueStatus',okay?success:$('adminStatus').textContent,!okay);
+    return okay;
+  };
+  if(action==='remove-player' && person){
+    if(!confirm(`Remove ${person.name} from their team?`))return;
+    await report(()=>checkedMutation(db.from('players').delete().eq('id',id)),`${person.name} removed from the lineup.`);
+    return;
+  }
+  if(action==='remove-sub' && sub){
+    if(!confirm(`Remove ${sub.name}'s substitute spot?`))return;
+    await report(()=>rpc('admin_remove_sub',{target_sub:id}),`${sub.name}'s sub spot removed.`);
+    return;
+  }
+  if(action==='move-player' && person){
+    const dest=teams.find(t=>t.id===(pendingLivePlayerDestinations.get(id) ||
+      [...$('courtGrid').querySelectorAll('[data-live-player-choice]')].find(el=>el.dataset.livePlayerChoice===id)?.value));
+    if(!dest || dest.status!=='waiting'){message('queueStatus','Choose a waiting team.',true);return;}
+    if(dest.id===person.team_id){message('queueStatus','Choose a different team.',true);return;}
+    if(teamCount(dest)>=maxTeamSize){message('queueStatus','That team is full.',true);return;}
+    const okay=await report(()=>rpc('vb_admin_move_player',{p_player:id,p_destination:dest.id}),`${person.name} moved to ${dest.name}.`);
+    if(okay)pendingLivePlayerDestinations.delete(id);
+    return;
+  }
+  if(!team)return;
+  if(action==='move-team-court'){
+    const desired=pendingLiveTeamCourts.has(id)?pendingLiveTeamCourts.get(id):
+       [...$('courtGrid').querySelectorAll('[data-live-court-choice]')].find(el=>el.dataset.liveCourtChoice===id)?.value;
+    if(desired && !courtById(desired)){message('queueStatus','Select a valid court.',true);return;}
+    const okay=await report(()=>checkedMutation(db.from('teams')
+      .update({court_id:desired||null,status:'waiting'}).eq('id',id)),`${team.name} court assignment updated.`);
+    if(okay)pendingLiveTeamCourts.delete(id);
+    return;
+  }
+  if(action==='move-team-up' || action==='move-team-down'){
+    const line=sortTeams(teams.filter(item=>item.status==='waiting'));
+    const current=line.findIndex(item=>item.id===id);
+    const other=line[current+(action==='move-team-up'?-1:1)];
+    if(!other){message('queueStatus','Team is already at the end of the queue in that direction.',true);return;}
+    await report(()=>rpc('swap_team_order',{first_id:id,second_id:other.id}),`${team.name} moved in the queue.`);
+    return;
+  }
+});
+
 function showRosterTab(tab) {
   const views = [
     {id:'queue', panel:'activeTeamsPanel',button:'queueTab'},
@@ -1564,6 +1677,18 @@ $('showPlayerPositions').addEventListener('change', async (event) => {
       .catch(() => { /* The server-side trigger and 60-second fallback still apply. */ });
   }
 });
+$('disableSubRestrictions').addEventListener('change',async event=>{
+  if(!admin || saving){event.target.checked=subRestrictionsDisabled;return;}
+  const requested=event.target.checked;
+  const previous=subRestrictionsDisabled;
+  subRestrictionsDisabled=requested;
+  renderPublic();
+  const saved=await runAdmin(async()=>{
+    const value=await rpc('vb_admin_set_sub_restrictions',{p_disabled:requested});
+    if(value!==requested)throw new Error('Supabase did not confirm the new sub restriction setting.');
+  },requested?'Sub eligibility restrictions disabled for this session. Team size and safety checks still apply.':'Normal sub eligibility restrictions restored.');
+  if(!saved){subRestrictionsDisabled=previous;renderPublic();}
+});
 $('saveQueuePin').addEventListener('click',async()=>{
   if(!admin||saving)return;
   const code=$('newQueuePin').value.trim();
@@ -1640,14 +1765,14 @@ $('resetDefaultsBtn').addEventListener('click',async() => {
   const confirmText = prompt(
     'START A NEW DAY? This permanently deletes all CURRENT player signups, courts, teams and current-session Undo.\n' +
     'It then creates one Intermediate court and 12 empty teams (maximum 6 players each).\n' +
-    'The last 30 days of History and your admin login are KEPT. Registrations reopen.\n\nType RESET to continue:'
+    'The last 30 days of History and your admin login are KEPT. Registrations reopen. PIN becomes 1111, and standard sub rules return.\n\nType RESET to continue:'
   );
   if (confirmText !== 'RESET') {
     if (confirmText !== null) message('adminStatus','Reset cancelled. Type RESET in capital letters to confirm.');
     return;
   }
   const success = await runAdmin(() => rpc('reset_to_intermediate',{}),
-    'New session started. Everyone removed from active teams. History preserved for 30 days. Registration reopened.');
+    'New session started. Active teams cleared, History kept, registration reopened. Court PIN reset to 1111; normal sub restrictions restored.');
   if (success) { pendingDestinations.clear(); setFollow(''); }
 });
 
@@ -1760,15 +1885,13 @@ $('adminSection').addEventListener('click',async event => {
     return;
   }
   if (action==='movePlayer' && player) {
-    const eligible = sortTeams(teams.filter(team => team.status!=='done'));
-    if (!eligible.length) {message('adminStatus','No available teams.',true);return;}
-    const input = prompt(`Move ${player.name} to which team?\n`+eligible.map((item,i)=>`${i+1}. ${item.name} (${roster(item).length}/${maxTeamSize})`).join('\n'));
-    if (input===null) return;
-    const destination = eligible[Number(input)-1];
-    if (!destination) {message('adminStatus','Select a valid team number.',true);return;}
-    if (destination.id===player.team_id) {message('adminStatus','Player is already on that team.');return;}
-    await runAdmin(() => checkedMutation(db.from('players')
-      .update({team_id:destination.id}).eq('id',id)),'Player moved');
+    const selector=[...document.querySelectorAll('[data-live-player-choice]')]
+      .find(item=>item.dataset.livePlayerChoice===id && $('adminSection').contains(item));
+    const destination=teams.find(item=>item.id===(selector?.value||pendingLivePlayerDestinations.get(id)) && item.status==='waiting');
+    if(!destination){message('adminStatus','Choose a waiting team in the dropdown.',true);return;}
+    if(destination.id===player.team_id){message('adminStatus','Player is already on that team.');return;}
+    const result=await runAdmin(()=>rpc('vb_admin_move_player',{p_player:id,p_destination:destination.id}),`Moved ${player.name} to ${destination.name}.`);
+    if(result)pendingLivePlayerDestinations.delete(id);
     return;
   }
   if (action==='adminRemoveSub') {

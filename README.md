@@ -1,40 +1,36 @@
-# Intermediate Court Queue — V1.20
+# Intermediate Court Queue — V1.21
 
-## What changed
+This is a **delta/update-only ZIP** built from V1.20. The website is not modified on GitHub until you upload the files.
 
-1. **Ban Browser Only (admin)** — Each active player/sub entry in Admin > Manage players has a new separate action. It blocks the browser registration identifier without adding a name ban. By default, the action also removes all active signups from the same browser, including group registrations and linked subs. This requires confirmation. The separate **Block Name** action remains available.
-2. **Show browser codes (admin-only)** — A checkbox in Manage players and another in Players Today show/hide an abbreviated registration-browser code beside *active* names. Codes are hidden by default and cleared from the admin UI at logout. The full browser token and hash are never displayed. Older signups or archived-only players may have no code available.
-3. **Unique names in Players Today totals** — The top counts treat clearly equivalent names as a single entry, ignoring case, surrounding whitespace, accents and punctuation. The review list still shows potentially duplicated entries and their yellow warnings. Fuzzy matches remain separate until a person reviews them; they are not assumed to be one person.
-4. **Leave Team directly in the queue** — If this browser owns a player signup or a substitute spot, a **Leave Team** / **Leave Sub Spot** button appears in that team's Live Team Lineup card. The same server-verified private removal token as My Signups is used; other players' signups cannot be removed through this button.
-5. Both main website and Kiosk Mode footers display **V1.20**.
+## Changes
 
-## Install
+1. **Reset Day restores the shared court-control PIN to `1111`.** This happens ONLY when an approved admin confirms **Reset — Remove Everyone**. It resets the PIN lockout and restores normal sub restrictions. Reset still preserves the last 30 days of History, your admin accounts, and the site's selected holiday theme. **Running the migration alone will NOT change the current PIN or remove any players.**
+2. **Admin checkbox: Disable subbing restrictions.** It is off by default. When enabled, the first-in-line team may accept eligible names from anywhere in the queue **or people without a team**. Restrictions that still apply: team capacity, no duplicate names, profanity filtering, blocked browser/name rules, End Day closure, no double signups on the first team, and private token checks when using an existing team signup. The backend enforces the setting. The checkbox returns to OFF on Reset Day.
+3. **Admin controls beside the players in Live Team Lineup:** each regular player gets a team dropdown, **Move**, and **Remove**. Substitute entries get **Remove sub**. Public viewers never see these admin controls. Moves verify capacity transactionally in Supabase.
+4. **Manage Players** in Admin Controls also uses a team dropdown—no numbered text prompt.
+5. **Move Team** controls have moved out of Manage Teams and into every waiting team card in the live lineup. Admins get a court dropdown plus **Move Court**, **↑ Earlier**, and **↓ Later** queue buttons. Normal visitors see only the lineup. The app remains one global first-in-line queue; assigning a court changes the court label, and Earlier/Later adjusts queue order.
+6. Main page and Kiosk footer: **V1.21**. Kiosk functionality and PIN flow are otherwise unchanged.
 
-1. Back up your Supabase database first.
-2. Open **Supabase > SQL Editor** and paste/run the **entire** `supabase/v1.20_device_only_bans.txt` file. Prerequisites: previous migrations through V1.19 (particularly V1.14 device tracking). This installer does not reset or delete existing player records.
-3. Upload **only** the files in `github-pages/` to the same paths in your `farikolninja97/vb-signup` repository.
-4. **Do not replace `config.js`**. Keep the configured Supabase project URL and publishable key unchanged.
-5. Refresh the homepage and kiosk, check that both footers say **V1.20**, then sign in to Admin Controls and try the browser code toggle.
+## Install in order
 
-## How to check
+1. **Back up your Supabase project first.**
+2. Supabase **SQL Editor → New query**: open `supabase/v1.21_supabase_changes.txt`, copy all text, paste, and run. The final SELECT should return five `true` results.
+3. Upload only the changed files from `github-pages/` to the same paths in your repository: `index.html`, `app.js`, `styles.css`, and `kiosk.html`.
+4. **Do not overwrite `config.js`.** Do not rerun `schema.sql` or earlier migrations.
+5. Refresh the home page and kiosk. Verify **V1.21** at the bottom. Open Admin and try moving a temporary player between two teams with open space.
 
-- Under **Manage players**, tick **Show browser codes next to names** and verify codes appear only for tracked active signups. Untick it to hide them.
-- Under **Players Today**, the same toggle is available only while signed in as admin. A player who was called long ago or already left may not have a live code.
-- Choose a test signup, click **Ban Browser Only**, confirm the warning, and verify it appears in **Blocked browsers (name not blocked)**. You can unblock it there. The name itself should not be added to Blocked players.
-- Sign up for a team from a phone, and confirm that phone shows **Leave Team** directly under its team's lineup. A different phone should not show that control for someone else's signup.
-- Test names `Jose` and `José` in attendance: both can appear as flagged potential duplicates, but the unique-name count includes them once.
+## Recommended manual tests after deployment
 
-## Security / limitations
+- **Admin / public:** Signed-out users must see no player/team management controls and be unable to invoke admin RPCs directly. An approved admin should see dropdowns in the live lineup.
+- **Move regular player:** Move an active test signup from Team 1 to Team 2, then back; the name and ownership of the signup should be preserved. Try moving into a full team: the operation must fail without changing the player.
+- **Remove player:** Remove a test signup from the live lineup, confirm the count updates. Test **Remove sub** separately.
+- **Move team:** Change a team's court using the dropdown; use Earlier/Later to reorder it, and confirm the first-in-line view and kiosk update. Previous still restores the prior roster as before.
+- **Sub restrictions toggle:** When unchecked, try subbing from the next team (should be rejected after opening four teams); when checked, allow a registered player from any *other* team or a new name. Full teams, blocked names/devices, or closed days should still reject signups.
+- **Reset day:** Only when ready to wipe active signups, confirm Reset. Then try Next/Previous as a non-admin using PIN `1111`. Check normal sub rules have returned and History is still present. Admin can change PIN afterward.
 
-- A **browser code is not a physical device ID or a permanent phone ban**. It is a short display of the SHA-256 hash of a random identifier in browser storage. Clearing site storage, switching browsers, changing phones, or deliberately modifying client code can bypass it. Do not treat the short code as a verified identity or phone serial number.
-- Because multiple players can register on one shared device, **Ban Browser Only** may remove their registrations too. Confirm carefully. It does **not** automatically ban any names.
-- This implementation relies on V1.14's tracked signup workflow. Signups from before device tracking have no browser code; the new button is unavailable for those entries.
-- The short browser code is requested through admin-validated Supabase functions, never a publicly readable table. Public lineup and History do not display browser codes.
-- Name-based attendance is a convenience metric, **not verified physical attendance**. Distinct people with identical normalized names may be counted as one, while merely similar names are not automatically merged.
-- Device-only bans are enforced on the existing tracked registration functions; additional legacy or custom signup endpoints, if enabled, should be reviewed separately for enforcement.
+## Safety and limitations
 
-## Tests / limitations of verification
-
-- JavaScript syntax, valid HTML IDs, and browser interaction tests passed for owner-only inline leave, token-backed removal, unique totals with accent variants, admin code hiding/toggle, admin-only device ban, and hiding identifiers after logout.
-- The browser tests used simulated Supabase data. The SQL installer is supplied for your real project but **has not been executed against your private Supabase database here**. Verify it in your project before using live blocking at a session.
-- No kiosk logic or queue rotation changes. No players or history are intentionally modified during installation; the confirmed browser-ban action is intentionally destructive to matching active signups.
+- `1111` is a **very easy-to-guess default PIN**. You requested it after resets. Change it under Admin Controls if you want to reduce unauthorized queue advances.
+- Player removal is destructive to the active signup. The website asks for confirmation, and History remains preserved once a team has been called.
+- The SQL is **not executed** against your private Supabase here. JavaScript syntax, HTML IDs, correct version labels, and ZIP integrity were checked; the live database workflow must be verified after installation.
+- **No schema rewrite or data deletion occurs when running the migration.** The Reset button itself still intentionally clears active signups.
