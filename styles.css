@@ -733,3 +733,58 @@ html:not(.rules-accepted),html:not(.rules-accepted) body {overflow:hidden;}
 @media(max-height:550px) and (orientation:landscape){.maintenance-screen{align-items:flex-start}.maintenance-screen-inner{gap:8px;padding:10px 18px}.maintenance-warning-icon{font-size:36px}.maintenance-screen h1{font-size:clamp(1.6rem,5vw,2.8rem)!important}.maintenance-stripe{padding:5px}.maintenance-screen p{font-size:.95rem!important}}
 @media(prefers-reduced-motion:reduce){.maintenance-screen *, .maintenance-admin-banner *{animation:none!important;transition:none!important}}
 .maintenance-screen{box-sizing:border-box!important;overflow-x:hidden!important}
+
+/* V1.25: High-visibility, readable failed-signup reason. Success layout unchanged. */
+.signup-result-overlay[data-kind="error"] { background:rgba(35,0,10,.94); }
+.signup-result-overlay[data-kind="error"] .signup-result-dialog {
+  width:min(100%,530px);border:4px solid #ff4056;
+  background:linear-gradient(155deg,#881e32,#461223 88%);
+  box-shadow:0 28px 110px #000e,0 0 0 5px rgba(255,255,255,.13);
+}
+.signup-result-overlay[data-kind="error"] .signup-result-eyebrow {
+  color:#ffffff;font-size:clamp(1.05rem,4.2vw,1.35rem);font-weight:950;
+  letter-spacing:.05em;background:#d51030;border-radius:12px;
+  padding:10px 12px;margin-bottom:14px;text-transform:uppercase;
+}
+.signup-result-message-wrap { margin:0 0 23px; }
+.signup-result-message-wrap .signup-result-details { margin:0; }
+.signup-result-reason-label { display:none; }
+.signup-result-overlay[data-kind="error"] .signup-result-message-wrap {
+  background:#fff7f8;color:#4f0b1c;border:3px solid #ff6174;
+  border-radius:15px;padding:16px 14px 19px;text-align:center;
+}
+.signup-result-overlay[data-kind="error"] .signup-result-reason-label {
+  display:block;color:#a21530;font-size:clamp(.85rem,3.1vw,1rem);
+  font-weight:950;letter-spacing:.1em;margin-bottom:10px;
+}
+.signup-result-overlay[data-kind="error"] .signup-result-details {
+  color:#3d0916;font-size:clamp(1.18rem,4.5vw,1.55rem);
+  font-weight:850;line-height:1.38;text-wrap:pretty;
+}
+.signup-result-overlay[data-kind="error"] .signup-result-action {
+  background:#ffffff;color:#7d001a;font-size:1.1rem;font-weight:900;
+  min-height:58px;border:2px solid #ffffff;
+}
+#signupStatus.error {
+  display:block;padding:14px 16px;border:3px solid #c71935;
+  border-radius:12px;background:#fff1f3;color:#670d20;
+  font-weight:850;font-size:1.1rem;line-height:1.45;
+}
+@media(max-width:460px){
+ .signup-result-overlay[data-kind="error"] .signup-result-dialog{padding:22px 15px 18px;}
+ .signup-result-overlay[data-kind="error"] .signup-result-illustration{height:83px;margin-bottom:8px;}
+ .signup-result-overlay[data-kind="error"] .signup-result-symbol{width:76px;height:76px;}
+ .signup-result-overlay[data-kind="error"] .signup-result-message-wrap{padding:15px 10px 16px;}
+}
+/* On sideways phones, prioritize showing the reason and retry action at once. */
+@media(max-height:500px) and (orientation:landscape){
+ .signup-result-overlay[data-kind="error"] .signup-result-dialog{padding:12px 17px;max-height:calc(100dvh - 12px)}
+ .signup-result-overlay[data-kind="error"] .signup-result-illustration{display:none}
+ .signup-result-overlay[data-kind="error"] .signup-result-eyebrow{padding:6px 45px;margin:0 0 5px;font-size:1rem}
+ .signup-result-overlay[data-kind="error"] .signup-result-dialog h2{font-size:1.25rem;margin:0 0 7px}
+ .signup-result-overlay[data-kind="error"] .signup-result-message-wrap{padding:8px 9px;margin:0 0 8px}
+ .signup-result-overlay[data-kind="error"] .signup-result-reason-label{margin:0 0 4px;font-size:.82rem}
+ .signup-result-overlay[data-kind="error"] .signup-result-details{font-size:1.08rem;line-height:1.3}
+ .signup-result-overlay[data-kind="error"] .signup-result-action{min-height:42px;padding:7px 12px;font-size:1rem}
+ .signup-result-overlay[data-kind="error"] .signup-result-close{top:6px;right:6px}
+}

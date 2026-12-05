@@ -355,6 +355,34 @@ function message(id, text, error = false) {
   target.textContent = text;
   target.classList.toggle('error',error);
 }
+// V1.25: Public signup failures must never expose SQL/editor or permission diagnostics.
+// The maintenance message is also emitted by the database with SQLSTATE P0001,
+// which older cached website versions display verbatim rather than misdiagnosing
+// as a permissions problem.
+const PUBLIC_MAINTENANCE_MESSAGE='Admin Work in process. Contact admin for more information.';
+function publicSignupFailure(error) {
+  const detail=String(error?.message || '').trim();
+  const code=String(error?.code || '');
+  if (maintenancePaused || /admin work in progress|admin work in process|queue (?:is )?paused|maintenance.paused|maintenance mode/i.test(detail))
+    return PUBLIC_MAINTENANCE_MESSAGE;
+  if (code==='23505' || /already registered|already exists|duplicate player name|duplicate.*name|name.*already taken/i.test(detail))
+    return 'That name is already registered. Check the team list or use the correct name.';
+  if (/not enough (?:spots|room)|team (?:is )?full|team.*capacity|spots? (?:left|available)|maximum team size|roster.*full/i.test(detail))
+    return 'That team is full or does not have enough spaces. Choose a different team.';
+  if (/\b(?:blocked|banned)\b/i.test(detail))
+    return 'This registration is blocked. Contact an admin for more information.';
+  if (/registration.*closed|signups.*closed|registrations.*ended|registration.*ended|day.*ended|session.*closed/i.test(detail))
+    return 'Registration is closed for today. Contact an admin for more information.';
+  if (code==='42501' || /^PGRST/i.test(code) || /permission denied|sql|database|migration|schema|function public\.|supabase|invalid rpc|column .*does not exist|violates row.level security/i.test(detail))
+    return 'Registration is temporarily unavailable. Contact an admin for more information.';
+  // Local input-validation messages contain helpful instructions without internals.
+  return detail || 'Registration could not be completed. Contact an admin for more information.';
+}
+function displaySignupFailure(error) {
+  const reason=publicSignupFailure(error);
+  message('signupStatus',reason,true);
+  showSignupToast('error','Registration failed',reason);
+}
 function explain(error) {
   const detail = error?.message || 'Unknown database error';
   if (error?.code === '42501' && /blocked|closed|organizer|session/i.test(detail)) return detail;
@@ -1175,10 +1203,10 @@ function showSignupToast(kind, title, text) {
   signupResultOverlay.dataset.kind = kind;
   const dialog = signupResultOverlay.querySelector('.signup-result-dialog');
   dialog.setAttribute('role',kind === 'error' ? 'alertdialog' : 'dialog');
-  $('signupToastEyebrow').textContent = kind === 'error' ? 'PLEASE CHECK YOUR SIGNUP' : 'YOU ARE ON THE LIST';
+  $('signupToastEyebrow').textContent = kind === 'error' ? '⛔ NOT SIGNED UP' : 'YOU ARE ON THE LIST';
   $('signupToastTitle').textContent = title;
   $('signupToastMessage').textContent = text;
-  $('signupResultAction').textContent = kind === 'error' ? 'Back to signup' : 'Awesome, thanks!';
+  $('signupResultAction').textContent = kind === 'error' ? 'Fix and try again' : 'Awesome, thanks!';
   signupResultOverlay.classList.remove('hidden');
   if (!signupBackdrop.classList.contains('hidden')) signupBackdrop.inert=true;
   setPageInert(true);
@@ -1388,8 +1416,7 @@ $('signupForm').addEventListener('submit',async event => {
   if (!signupResultOverlay.classList.contains('hidden')) return;
   if (!db) {
     const text = 'Registration is unavailable because the database is not connected. Please contact an organizer.';
-    message('signupStatus',text,true);
-    showSignupToast('error','Registration failed',text);
+    displaySignupFailure(new Error(text));
     return;
   }
   const submit = $('signupSubmit');
@@ -1409,7 +1436,7 @@ $('signupForm').addEventListener('submit',async event => {
     const selected=teamById(selectedTeam);
     if (!selected || selected.status !== 'waiting') throw new Error('That team is no longer waiting. Refresh and choose another team.');
     if (teamCount(selected)+names.length > maxTeamSize) { const remaining=Math.max(0,maxTeamSize-teamCount(selected)); throw new Error(`Only ${remaining} ${remaining===1?'spot':'spots'} available on that team. No one in your group was registered.`); }
-  } catch(error) { message('signupStatus',error.message,true); showSignupToast('error','Registration failed',error.message); return; }
+  } catch(error) { displaySignupFailure(error); return; }
   submit.disabled = true;
   try {
     // One RPC transaction for every name: either the entire group succeeds,
@@ -1439,9 +1466,7 @@ $('signupForm').addEventListener('submit',async event => {
   } catch(error) {
     // With the transaction-based RPC no submitted member should be saved
     // if any signup fails. Keep every name for correction/retry.
-    const detail=explain(error);
-    message('signupStatus',detail,true);
-    showSignupToast('error','Registration failed',detail + ' No players in your group were registered.');
+    displaySignupFailure(error);
     try {await load();} catch(_){}
   } finally { submit.disabled=false; }
 });

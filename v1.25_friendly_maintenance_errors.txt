@@ -1,0 +1,55 @@
+-- Intermediate Court Queue V1.25 — clear maintenance errors for old cached pages.
+-- REQUIREMENT: Run after V1.24 and BEFORE uploading the V1.25 frontend files.
+-- While paused, visitor writes are STILL DENIED. This only changes error TEXT
+-- and SQLSTATE from 42501 to P0001 so even V1.24 / earlier cached pages will
+-- show the exact friendly message rather than misleading SQL-editor advice.
+-- No reset, player removal, History change, PIN change or pause-state change.
+
+BEGIN;
+CREATE OR REPLACE FUNCTION public.vb_maintenance_write_guard()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE v_paused boolean;
+BEGIN
+  SELECT q.maintenance_paused INTO v_paused
+    FROM public.queue_settings q WHERE q.id=true FOR SHARE;
+  IF v_paused AND NOT (
+    auth.uid() IS NOT NULL AND EXISTS (
+      SELECT 1 FROM public.admin_users a WHERE a.user_id=auth.uid()
+    )
+  ) THEN
+    RAISE EXCEPTION 'Admin Work in process. Contact admin for more information.'
+      USING ERRCODE='P0001';
+  END IF;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $fn$;
+
+CREATE OR REPLACE FUNCTION public.vb_maintenance_settings_guard()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE v_admin boolean;
+BEGIN
+  v_admin := auth.uid() IS NOT NULL AND EXISTS (
+    SELECT 1 FROM public.admin_users a WHERE a.user_id=auth.uid()
+  );
+  IF TG_OP='UPDATE' THEN
+    IF (OLD.maintenance_paused OR NEW.maintenance_paused IS DISTINCT FROM OLD.maintenance_paused)
+       AND NOT v_admin THEN
+      RAISE EXCEPTION 'Admin Work in process. Contact admin for more information.' USING ERRCODE='P0001';
+    END IF;
+    RETURN NEW;
+  ELSIF TG_OP='DELETE' THEN
+    IF OLD.maintenance_paused AND NOT v_admin THEN
+      RAISE EXCEPTION 'Admin Work in process. Contact admin for more information.' USING ERRCODE='P0001';
+    END IF;
+    RETURN OLD;
+  ELSE
+    IF NOT v_admin THEN
+      RAISE EXCEPTION 'Admin access required to create queue settings.' USING ERRCODE='42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+END $fn$;
+
+COMMIT;
+
+-- Existing triggers are preserved and continue to call these functions.
