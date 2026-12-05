@@ -22,6 +22,7 @@ let blockedPeople = [];
 // These are pseudonymous browser-registration hash prefixes, NOT hardware IDs.
 // Never fetched or displayed in the public queue. The local toggle starts OFF.
 let adminDeviceCodes = new Map();
+let adminSignupGroups = new Map(); // Admin-only per-submission grouping; NOT identity proof.
 let adminDeviceBlocks = [];
 let showAdminDeviceCodes = false;
 const expandedHistoryDays = new Set();
@@ -321,7 +322,7 @@ const teamSubs = team => subs.filter(sub => sub.team_id === team.id);
 const teamCount = team => roster(team).length + teamSubs(team).length;
 const formattedTeamRoster = team => [
   ...roster(team).map(playerHtml),
-  ...teamSubs(team).map(item=>`${playerHtml(item)} <span class="sub-tag">SUB</span>`)
+  ...teamSubs(team).map(item=>`<span class="directory-sub-name">${playerHtml(item)} <span class="sub-tag">SUB</span></span>`)
 ].join(' · ');
 function myTeamRank(player,waiting) {
   return waiting.findIndex(team=>team.id===player.team_id)+1;
@@ -351,6 +352,72 @@ function button(label,action,id,kind='secondary',disabled=false) {
 }
 function playerHtml(player) {
   return `${safe(player.name)}${showPlayerPositions && player.preferred_position && player.preferred_position !== 'Flexible / Any' ? ` <span class="hint">(${safe(player.preferred_position)})</span>` : ''}`;
+}
+// V1.22: use the same conservative comparison as Players Today. Show the
+// asterisk only to admins on the ACTIVE live lineup, not on public profiles.
+let liveDuplicateHints = new Map();
+function refreshLiveDuplicateHints() {
+  liveDuplicateHints = new Map();
+  if(!admin) return;
+  const people=attendanceForDay(historyDayKey(new Date()));
+  const flags=attendanceNameFlags(people);
+  people.forEach((person,i)=>{
+    // Keep accented and unaccented spellings distinct here: otherwise the
+    // normalized keys of Jose / José overwrite one another's comparison hint.
+    if(flags[i]?.type==='duplicate') liveDuplicateHints.set(String(person.name).trim().replace(/\s+/g,' ').toLocaleLowerCase('en-US'),flags[i].similar);
+  });
+}
+function liveDuplicateStar(name) {
+  if(!admin) return '';
+  const similar=liveDuplicateHints.get(String(name).trim().replace(/\s+/g,' ').toLocaleLowerCase('en-US'));
+  if(!similar?.length) return '';
+  const hint='Possible duplicate name. Similar to: '+similar.join(', ')+'. Check manually; this is not proof.';
+  return ` <span class="live-duplicate-star" title="${safe(hint)}" aria-label="${safe(hint)}" tabindex="0">*</span>`;
+}
+function lineupPlayerHtml(person) { return playerHtml(person)+liveDuplicateStar(person.name); }
+function adminSignupGroupFor(id) { return adminSignupGroups.get(id) || null; }
+function adminGroupBadge(id) {
+  const group=adminSignupGroupFor(id);
+  return group && group.size>1 ? ` <span class="live-batch-badge" title="People entered in one browser submission, not verified registration owner">Group of ${group.size}</span>` : '';
+}
+function liveSignupGroupSummary(members) {
+  if(!admin) return '';
+  const unique=new Map();
+  for(const person of members) {
+    const group=adminSignupGroupFor(person.id);
+    if(group && group.size>1 && !unique.has(group.code)) unique.set(group.code,group);
+  }
+  if(!unique.size) return '';
+  return `<div class="live-signup-groups" aria-label="Multiple-player registration groups">
+    <strong>Registered together (admin only)</strong>
+    ${[...unique.values()].map(group=>`<div class="live-signup-group">
+      <span class="live-signup-group-count">${group.size} names</span>
+      <span>${group.names.map(safe).join(' · ')}</span>
+      <small>One submission from the same browser${showAdminDeviceCodes?' · Browser '+safe(group.browser):''} · This does not reveal who held the phone</small>
+    </div>`).join('')}
+  </div>`;
+}
+// A browser may register multiple players across separate submissions, and
+// many people may share one phone. Provide the count without claiming identity.
+function liveSameBrowserSummary(members) {
+  if(!admin) return '';
+  const codes=new Map();
+  for(const player of members) {
+    const code=adminSignupGroupFor(player.id)?.browser;
+    if(!code) continue;
+    if(!codes.has(code)) codes.set(code,[]);
+    codes.get(code).push(player.name);
+  }
+  const shared=[...codes].filter(([,names])=>names.length>1);
+  if(!shared.length) return '';
+  return `<div class="live-signup-groups live-shared-browser-groups" aria-label="Names signed up using the same browser">
+    <strong>Multiple signups from one browser (admin only)</strong>
+    ${shared.map(([code,names])=>`<div class="live-signup-group">
+      <span class="live-signup-group-count">${names.length} names</span>
+      <span>${names.map(safe).join(' · ')}</span>
+      <small>May include separate submissions or a shared phone${showAdminDeviceCodes?' · Browser '+safe(code):''}; not proof of who registered anyone</small>
+    </div>`).join('')}
+  </div>`;
 }
 function teamTitle(team) {
   const count = teamCount(team);
@@ -414,18 +481,20 @@ function liveDestinationOptions(player) {
 function livePlayerManagement(team,members,volunteers) {
   if(!admin) return '';
   const playerRows=members.map(player=>`<div class="live-admin-player-row">
-    <span class="live-admin-player-name">${safe(player.name)}</span>
+    <span class="live-admin-player-name">${lineupPlayerHtml(player)}${adminGroupBadge(player.id)}</span>
     <label class="sr-only" for="liveMovePlayer-${safe(player.id)}">Move ${safe(player.name)} to team</label>
     <select id="liveMovePlayer-${safe(player.id)}" data-live-player-choice="${safe(player.id)}" aria-label="Move ${safe(player.name)} to team">${liveDestinationOptions(player)}</select>
     <button type="button" class="secondary small" data-live-action="move-player" data-id="${safe(player.id)}" title="Move selected player to chosen team">Move</button>
     <button type="button" class="danger small" data-live-action="remove-player" data-id="${safe(player.id)}" title="Remove this player from the queue">Remove</button>
   </div>`).join('');
-  const subRows=volunteers.map(sub=>`<div class="live-admin-player-row">
-    <span class="live-admin-player-name">${safe(sub.name)} <span class="sub-tag">SUB</span></span>
+  const subRows=volunteers.map(sub=>`<div class="live-admin-player-row live-admin-sub-row">
+    <span class="live-admin-player-name">${lineupPlayerHtml(sub)} <span class="sub-tag">SUB</span></span>
     <button type="button" class="danger small" data-live-action="remove-sub" data-id="${safe(sub.id)}">Remove sub</button>
   </div>`).join('');
   return `<section class="live-admin-roster" aria-label="Admin roster controls for ${safe(team.name)}">
-    <div class="live-admin-heading">⚙ Admin · Manage players</div>
+    <div class="live-admin-heading">⚙ Admin · Manage players <span class="live-duplicate-legend">* possible duplicate name</span></div>
+    ${liveSignupGroupSummary(members)}
+    ${liveSameBrowserSummary(members)}
     ${playerRows || (!volunteers.length ? '<p class="hint">No players in this team.</p>':'' )}${subRows}
   </section>`;
 }
@@ -455,8 +524,8 @@ function teamCard(team,isNext=false,place=1) {
       ${isNext?'<div class="next-callout">FIRST IN LINE · NEXT AVAILABLE COURT</div>':''}
       ${count<maxTeamSize && !registrationClosed ? `<button type="button" class="secondary small join-team-button" data-join-team="${safe(team.id)}" aria-label="Join ${safe(team.name)} with ${maxTeamSize-count} open spots">＋ Join Team · ${maxTeamSize-count} ${maxTeamSize-count===1?'spot':'spots'} open</button>` : `<span class="team-full-badge">${registrationClosed?'Registration closed':'Team full'}</span>`}
       <div class="queue-roster">${count ? [
-        ...items.map(player=>`<span class="roster-chip">${playerHtml(player)}</span>`),
-        ...standIns.map(sub=>`<span class="roster-chip">${playerHtml(sub)} <span class="sub-tag">SUB</span></span>`)
+        ...items.map(player=>`<span class="roster-chip">${lineupPlayerHtml(player)}</span>`),
+        ...standIns.map(sub=>`<span class="roster-chip sub-roster-chip">${lineupPlayerHtml(sub)} <span class="sub-tag">SUB</span></span>`)
       ].join(''):'<span class="roster-empty">No players signed up yet</span>'}</div>
       ${ownedTeamActions(team,items,standIns)}
       ${livePlayerManagement(team,items,standIns)}
@@ -467,6 +536,7 @@ function teamCard(team,isNext=false,place=1) {
 }
 
 function renderPublic() {
+  refreshLiveDuplicateHints();
   const signupEntry = $('openSignup');
   if (signupEntry) {signupEntry.disabled=registrationClosed;signupEntry.title=registrationClosed?'Registration is closed for today':'';}
 
@@ -540,7 +610,7 @@ function renderPreviousTeam() {
   $('recentTeamName').textContent = entry?.team_name || 'No previous team yet';
   let members = Array.isArray(entry?.roster) ? entry.roster : [];
   $('recentTeamPlayers').innerHTML = members.length
-    ? members.map(person=>`<span class="recent-player">${playerHtml(person)}${person.is_sub?' <span class="sub-tag">SUB</span>':''}</span>`).join('')
+    ? members.map(person=>`<span class="recent-player${person.is_sub?' recent-player-sub':''}">${playerHtml(person)}${person.is_sub?' <span class="sub-tag">SUB</span>':''}</span>`).join('')
     : (entry ? 'No players were signed up for that team.' : 'Press Next Team to see who just went on.');
 }
 
@@ -787,19 +857,31 @@ function renderBlockedDevices() {
     </div>`).join('') : '<p class="hint">No browser-only bans.</p>';
 }
 async function loadAdminDeviceData() {
-  if(!admin || !db){adminDeviceCodes.clear();adminDeviceBlocks=[];return;}
+  if(!admin || !db){adminDeviceCodes.clear();adminSignupGroups.clear();adminDeviceBlocks=[];return;}
   try {
     const [codes,blocks]=await Promise.all([
       rpc('vb_admin_device_codes',{}),
       rpc('vb_admin_list_device_blocks',{})
     ]);
+    // Optional read-only V1.22 RPC. Failure never disables existing browser tools.
+    try {
+      const groups=await rpc('vb_admin_registration_groups',{});
+      adminSignupGroups=new Map((groups||[]).map(item=>[item.signup_id,{
+        code:item.submission_code,size:Number(item.group_size),
+        names:Array.isArray(item.member_names)?item.member_names:[],browser:item.browser_code
+      }]));
+    } catch(error) {
+      adminSignupGroups.clear();
+      console.warn('V1.22 signup group lookup unavailable; run V1.22 Supabase TXT:',explain(error));
+    }
     adminDeviceCodes=new Map((codes||[]).map(row=>[`${row.kind}:${row.signup_id}`,row.device_code]));
     adminDeviceBlocks=blocks||[];
     renderBlockedDevices();
     renderAdmin();
-    renderAttendance();
+    renderPublic(); // Group badges and duplicate hints refresh after admin data loads.
   } catch(error) {
     adminDeviceCodes.clear();
+    adminSignupGroups.clear();
     adminDeviceBlocks=[];
     renderBlockedDevices();
     message('adminStatus','Browser management unavailable: '+explain(error)+' Run V1.21 Supabase changes TXT.',true);
@@ -941,7 +1023,7 @@ async function checkAdmin() {
   $('adminToggle').setAttribute('aria-label', admin ? 'Open Admin Controls' : 'Open Admin Login');
   if (admin) {await loadBlockedPeople();await loadAdminDeviceData();renderAdmin();}
   else {
-    blockedPeople=[];adminDeviceCodes.clear();adminDeviceBlocks=[];showAdminDeviceCodes=false;
+    blockedPeople=[];adminDeviceCodes.clear();adminSignupGroups.clear();adminDeviceBlocks=[];showAdminDeviceCodes=false;
     // Drop previous admin-only codes from the DOM after logout as well.
     $('adminPlayers').replaceChildren();
     $('blockedDeviceList').replaceChildren();
@@ -1734,7 +1816,7 @@ function setAdminDeviceVisibility(visible) {
   $('adminShowDeviceCodes').checked=showAdminDeviceCodes;
   $('attendanceShowDeviceCodes').checked=showAdminDeviceCodes;
   renderAdmin();
-  renderAttendance();
+  renderPublic(); // Also update optional browser codes in Live Team Lineup.
 }
 $('adminShowDeviceCodes').addEventListener('change',event=>{
   const value=event.target.checked;

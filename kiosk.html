@@ -6,8 +6,19 @@
   <meta name="theme-color" content="#101827">
   <meta name="description" content="Fullscreen-ready Intermediate Court Queue kiosk showing the first team, the next two teams and their players, and 4-digit PIN-controlled Next and Previous buttons.">
   <title>Intermediate Court Queue · Kiosk</title>
-  <link rel="stylesheet" href="styles.css?v=V1.21">
-  <link rel="stylesheet" href="kiosk.css?v=V1.21">
+  <link rel="stylesheet" href="styles.css?v=V1.22">
+  <link rel="stylesheet" href="kiosk.css?v=V1.22">
+  <!-- V1.22: Highlight existing SUB labels without modifying kiosk.js or kiosk.css. -->
+  <style>
+    .kiosk-person:has(.kiosk-sub){background:#fff0ad!important;border:2px solid #c28c08!important;color:#4b3302!important}
+    .kiosk-person:has(.kiosk-sub) .kiosk-name{color:#4b3302!important}
+    .kiosk-person:has(.kiosk-sub) .kiosk-position{color:#5a440b!important}
+    .kiosk-person:has(.kiosk-sub) .kiosk-sub{color:#583d03!important;border-color:#976d09!important}
+    .kiosk-next-players li:has(.kiosk-next-sub){background:#fff0ad!important;border:1px solid #b88407;border-radius:6px;padding:3px 5px;color:#503600!important}
+    .kiosk-next-players li:has(.kiosk-next-sub) span{color:#503600!important;font-weight:900}
+    .kiosk-previous-person:has(.kiosk-next-sub){display:inline-flex;align-items:center;gap:4px;background:#fff0ad;color:#503600!important;border-radius:6px;padding:3px 6px;font-weight:850}
+    .kiosk-next-players li:has(.kiosk-next-sub) small,.kiosk-previous-person:has(.kiosk-next-sub) small{color:#503600!important;border-color:#946b08!important}
+  </style>
 </head>
 <body class="kiosk-page">
   <div class="kiosk-frame">
@@ -72,8 +83,8 @@
         <p class="kiosk-login-error" id="kioskLoginStatus" role="status"></p>
       </section>
     </div>
-    <footer class="kiosk-footer"><span id="kioskUpdated">Waiting for latest queue</span><span id="kioskPositionMode" aria-live="polite">Checking position visibility…</span><span>Current Version: <strong>V1.21</strong></span></footer>
+    <footer class="kiosk-footer"><span id="kioskUpdated">Waiting for latest queue</span><span id="kioskPositionMode" aria-live="polite">Checking position visibility…</span><span>Current Version: <strong>V1.22</strong></span></footer>
   </div>
-  <script type="module" src="kiosk.js?v=V1.21"></script>
+  <script type="module" src="kiosk.js?v=V1.22"></script>
 </body>
 </html>
