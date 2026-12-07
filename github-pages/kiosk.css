@@ -243,3 +243,8 @@ body.kiosk-page { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-
   .kiosk-next-teams { flex:none; min-height:max-content; }
   .kiosk-next-team { flex:none; min-height:max-content; overflow:visible; }
 }
+
+/* V1.27: active and retained substitute destinations on the public kiosk. */
+.kiosk-person.kiosk-public-sub,.kiosk-next-players li.kiosk-public-sub {background:#fff0ad!important;color:#503500!important;border:1px solid #bd8600!important;border-radius:8px;}
+.kiosk-next-players li.kiosk-public-sub {padding:3px;flex-wrap:wrap;}
+.kiosk-public-sub .kiosk-sub,.kiosk-public-sub .kiosk-next-sub {display:inline-block;color:#503500!important;border-color:#966d08!important;white-space:normal;overflow-wrap:anywhere;max-width:100%;font-size:.65em;line-height:1.2;}

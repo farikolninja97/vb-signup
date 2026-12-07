@@ -788,3 +788,7 @@ html:not(.rules-accepted),html:not(.rules-accepted) body {overflow:hidden;}
  .signup-result-overlay[data-kind="error"] .signup-result-action{min-height:42px;padding:7px 12px;font-size:1rem}
  .signup-result-overlay[data-kind="error"] .signup-result-close{top:6px;right:6px}
 }
+
+/* V1.27: visible public substitute destination. */
+.public-sub-target {white-space:normal;overflow-wrap:anywhere;max-width:100%;letter-spacing:0;}
+.roster-chip.sub-roster-chip {flex-wrap:wrap;max-width:100%;}
