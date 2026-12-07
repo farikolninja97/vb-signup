@@ -1,0 +1,63 @@
+-- V1.27: run in Supabase SQL Editor before deploying the update.
+-- Retain the latest substitute destination for each original signup, even if
+-- the substitute row is removed when the team is called or manually withdrawn.
+begin;
+create table if not exists public.vb_last_sub_assignment (
+  source_player_id text primary key,
+  team_name text not null,
+  session_started_at timestamptz,
+  assigned_at timestamptz not null default now()
+);
+alter table public.vb_last_sub_assignment enable row level security;
+revoke all on public.vb_last_sub_assignment from public, anon, authenticated;
+grant select on public.vb_last_sub_assignment to anon, authenticated;
+drop policy if exists vb_last_sub_public_read on public.vb_last_sub_assignment;
+create policy vb_last_sub_public_read on public.vb_last_sub_assignment for select to anon, authenticated
+using (exists (select 1 from public.players p where p.id::text = vb_last_sub_assignment.source_player_id)
+  and exists (select 1 from public.queue_settings q where q.id = true and q.session_started_at is not distinct from vb_last_sub_assignment.session_started_at));
+
+create or replace function public.vb_remember_sub_assignment() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare target_name text; session_start timestamptz;
+begin
+  if new.source_player_id is null then return new; end if;
+  select t.name into target_name from public.teams t where t.id = new.team_id;
+  if target_name is null then return new; end if;
+  select q.session_started_at into session_start from public.queue_settings q where q.id = true;
+  insert into public.vb_last_sub_assignment(source_player_id, team_name, session_started_at, assigned_at)
+  values(new.source_player_id::text, target_name, session_start, now())
+  on conflict(source_player_id) do update set team_name=excluded.team_name,
+    session_started_at=excluded.session_started_at, assigned_at=excluded.assigned_at;
+  return new;
+end; $$;
+revoke all on function public.vb_remember_sub_assignment() from public, anon, authenticated;
+drop trigger if exists vb_remember_sub_assignment on public.team_subs;
+create trigger vb_remember_sub_assignment after insert or update of team_id, source_player_id on public.team_subs
+for each row execute function public.vb_remember_sub_assignment();
+
+-- No delete trigger on team_subs: keep the label when the sub spot is removed.
+create or replace function public.vb_clear_original_sub_assignment() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'TRUNCATE' then delete from public.vb_last_sub_assignment; return null; end if;
+  delete from public.vb_last_sub_assignment where source_player_id=old.id::text;
+  return old;
+end; $$;
+revoke all on function public.vb_clear_original_sub_assignment() from public, anon, authenticated;
+drop trigger if exists vb_clear_original_sub_assignment on public.players;
+create trigger vb_clear_original_sub_assignment after delete on public.players
+for each row execute function public.vb_clear_original_sub_assignment();
+drop trigger if exists vb_clear_truncated_sub_assignments on public.players;
+create trigger vb_clear_truncated_sub_assignments after truncate on public.players
+for each statement execute function public.vb_clear_original_sub_assignment();
+
+-- Backfill currently active linked subs. Previously deleted spots cannot be recovered.
+insert into public.vb_last_sub_assignment(source_player_id, team_name, session_started_at, assigned_at)
+select distinct on (s.source_player_id) s.source_player_id::text, t.name, q.session_started_at, s.created_at
+from public.team_subs s join public.teams t on t.id=s.team_id
+join public.players p on p.id=s.source_player_id cross join public.queue_settings q
+where s.source_player_id is not null and q.id=true
+order by s.source_player_id, s.created_at desc, s.id desc
+on conflict(source_player_id) do nothing;
+notify pgrst, 'reload schema';
+commit;
