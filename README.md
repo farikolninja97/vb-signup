@@ -1,3 +1,26 @@
+# Intermediate Court Queue — V1.31: Clear browser restriction message
+
+## Changes
+- Restricted browsers see an explicit message: “An admin has blocked automatic registration from this browser for violating the rules. All new signups require admin approval. Talk to an admin to get this restriction removed.”
+- The restriction prompt is red and still allows the visitor to request approval. The confirmation after requesting approval and the restricted substitute confirmation use the same wording.
+- Ordinary possible-duplicate prompts retain their existing title, amber styling, instructions and matched names. If both reasons apply, show the restriction plus a distinct duplicate warning. Exact duplicate errors, bans, validation, review processing and group signup remain unchanged.
+- Homepage and kiosk footers now show V1.31.
+
+## Install (from V1.30)
+1. No new Supabase SQL is required. The V1.30 migration must already be installed.
+2. Upload the five files in `github-pages/` to the root of the repository, replacing their older copies. Do not upload the enclosing folder itself. Preserve `config.js`, `kiosk.js` and `kiosk.css`.
+3. Hard-refresh both website and kiosk; check the V1.31 footer.
+
+## Verify
+- From a browser marked Require Browser Approval, enter a unique name: confirm the red restriction notice, then Request approval. Confirm the pending message and no roster entry until approval.
+- On an unrestricted browser, use a similar name with the same last initial: confirm the original possible-duplicate prompt. A different last initial should not need duplicate approval. Exact duplicates remain blocked.
+- Test a restricted browser whose name is also similar to an existing signup: both warnings should be visible. Test a restricted substitute request and verify the pending message.
+- Admins can remove the restriction from Approval-only browsers as before. The restriction is browser-based, not a permanent hardware identifier.
+
+## Verification scope
+JavaScript syntax and local mocked-browser checks; no live Supabase changes or GitHub pushes. Live deployment testing remains necessary.
+
+## Previous release reference
 # Intermediate Court Queue — V1.30: Approval-only browsers
 
 ## What's new

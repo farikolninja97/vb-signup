@@ -379,6 +379,10 @@ function message(id, text, error = false) {
 // which older cached website versions display verbatim rather than misdiagnosing
 // as a permissions problem.
 const PUBLIC_MAINTENANCE_MESSAGE='Admin Work in process. Contact admin for more information.';
+// V1.31: use the explicit browser-restriction reason, not name similarity.
+const BROWSER_APPROVAL_TITLE='Admin has restricted your signups';
+const BROWSER_APPROVAL_MESSAGE='An admin has blocked automatic registration from this browser for violating the rules. All new signups require admin approval. Talk to an admin to get this restriction removed.';
+const BROWSER_APPROVAL_PENDING=BROWSER_APPROVAL_MESSAGE+' Your request has been submitted. No spot is reserved until approved. Check My Signups for the decision.';
 function publicSignupFailure(error) {
   const detail=String(error?.message || '').trim();
   const code=String(error?.code || '');
@@ -1486,7 +1490,7 @@ function syncGroupSignup(){
   $('signupSubmit').textContent=n===1?'Sign up player':'Sign up '+n+' players';
   $('signupSubmit').disabled=groupSubmitting||!db;
 }
-function clearReviewPrompt(){$('duplicateReviewPrompt').classList.add('hidden');$('duplicateReviewMatches').replaceChildren();}
+function clearReviewPrompt(){const prompt=$('duplicateReviewPrompt');prompt.classList.add('hidden');delete prompt.dataset.reason;$('duplicateReviewMatches').replaceChildren();}
 function realPlayerName(first,initial){
   first=String(first||'').trim().normalize('NFC');initial=String(initial||'').trim().normalize('NFC').toUpperCase();
   if(!/^[A-Za-z]+$/.test(first)||first.length>45||!/^[A-Z]$/.test(initial))
@@ -1544,6 +1548,7 @@ async function submitGroupSignup(confirmReview=false){
   if(groupSubmitting||!signupResultOverlay.classList.contains('hidden'))return;
   if(!db){displaySignupFailure(new Error('Registration is unavailable. Contact an admin.'));return;}
   const selectedTeam=$('teamChoice').value;let names;
+  const browserReview=confirmReview && $('duplicateReviewPrompt').dataset.reason==='browser';
   try{
     if(registrationClosed)throw new Error('Registrations have ended for today.');
     if(!selectedTeam)throw new Error('Select a team first.');
@@ -1564,14 +1569,16 @@ async function submitGroupSignup(confirmReview=false){
     if(result?.state==='review_required'){
       delete signupReviewReceipts[receipt.id];storeOwned(REVIEW_STORAGE,signupReviewReceipts);
       const conflicts=result.conflicts||[];const restricted=conflicts.some(m=>m.reason==='browser');
-      $('reviewPromptTitle').textContent=restricted?'Admin approval required':'⚠ Possible duplicate signup';
-      $('reviewPromptText').textContent=restricted?'This browser requires admin approval for all registrations. Submit a request; no spots are reserved while waiting.':'If everyone is a different person, request admin approval. No team spots are reserved while waiting.';
-      $('duplicateReviewMatches').innerHTML=conflicts.filter(m=>m.reason!=='browser').map(m=>`<div class="v128-match-list"><strong>${safe(m.name)}</strong> resembles ${safe(m.match)} · ${safe(m.team)}</div>`).join('');
+      const duplicates=conflicts.filter(m=>m.reason!=='browser');
+      $('duplicateReviewPrompt').dataset.reason=restricted?'browser':'duplicate';
+      $('reviewPromptTitle').textContent=restricted?BROWSER_APPROVAL_TITLE:'⚠ Possible duplicate signup';
+      $('reviewPromptText').textContent=restricted?BROWSER_APPROVAL_MESSAGE+' Request approval below. No team spots are reserved while waiting.':'If everyone is a different person, request admin approval. No team spots are reserved while waiting.';
+      $('duplicateReviewMatches').innerHTML=(restricted&&duplicates.length?'<p class="v131-duplicate-heading"><strong>⚠ Possible duplicate signup</strong></p>':'')+duplicates.map(m=>`<div class="v128-match-list"><strong>${safe(m.name)}</strong> resembles ${safe(m.match)} · ${safe(m.team)}</div>`).join('');
       $('duplicateReviewPrompt').classList.remove('hidden');$('duplicateReviewPrompt').scrollIntoView({block:'nearest'});$('requestDuplicateReview').focus();return;
     }
     if(result?.state==='pending'){
       resetGroupSignup();renderReviewReceipts();closeSignupModal();
-      showSignupToast('pending','Approval requested','No team spots are reserved yet. Ask an admin to review your group, then check My Signups.');return;
+      showSignupToast('pending','Approval requested',browserReview?BROWSER_APPROVAL_PENDING:'No team spots are reserved yet. Ask an admin to review your group, then check My Signups.');return;
     }
     if(result?.state!=='approved'||!acceptReviewIds(receipt,result.ids))throw new Error('Check My Signups before trying again. Your private receipt can recover the registration.');
     delete signupReviewReceipts[receipt.id];storeOwned(REVIEW_STORAGE,signupReviewReceipts);
@@ -1637,7 +1644,7 @@ $('courtGrid').addEventListener('submit',async event => {
     const result=await rpc('vb_join_sub_v130',{p_team:target.id,p_name:subName,p_position:original?.preferred_position||'Flexible / Any',p_source:sourceId,p_token:token,p_device:getDeviceId(),p_request_id:receipt.id,p_secret:receipt.secret});
     if(result?.state==='pending'){
       subDraft={open:false,playerId:'',teamId:null};renderPublic();renderReviewReceipts();
-      showSignupToast('pending','Substitute approval requested','Your browser requires admin approval. No substitute spot is reserved. Check My Signups for the decision.');return;
+      showSignupToast('pending','Substitute approval requested',BROWSER_APPROVAL_PENDING);return;
     }
     if(result?.state!=='approved'||!acceptReviewIds(receipt,result.ids))throw new Error('Check My Signups before trying again. Your private receipt can recover the registration.');
     delete signupReviewReceipts[receipt.id];storeOwned(REVIEW_STORAGE,signupReviewReceipts);
