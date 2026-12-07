@@ -523,7 +523,7 @@ function subFormHtml(team) {
     ${!validChoices.length ? '<p class="sub-ineligible">No eligible signups on this device under the current rules.</p>' : ''}
     ${subDraft.open && validChoices.length ? `<form id="subForm" class="sub-fields">
       <label>Who is substituting?<select id="subPlayerChoice" name="subPlayerChoice" required>${choices}${anyNew ? `<option value="__new__" ${subDraft.playerId==='__new__'?'selected':''}>Someone not signed up yet</option>` : ''}</select></label>
-      ${anyNew && subDraft.playerId==='__new__' ? '<label>Substitute name<input id="subNewName" maxlength="60" autocomplete="name" placeholder="Enter name" required></label>' : ''}
+      ${anyNew && subDraft.playerId==='__new__' ? '<div class="v128-sub-name"><label>First name<input id="subNewName" class="v128-first" maxlength="45" placeholder="Alex" required></label><label>Last initial<input id="subNewInitial" class="v128-initial" maxlength="1" placeholder="R" required></label></div>' : ''}
       <button class="primary" type="submit">Add me as a sub</button>
       <p class="message" id="subStatus" role="status"></p>
     </form>` : ''}
@@ -624,6 +624,7 @@ function renderPublic() {
     $('teamChoice').value = chosen;
   }
 
+  syncGroupSignup();
   // A player can follow their team from a different device using the dropdown.
   const selectedFollow = followedTeam;
   const followable = sortTeams(teams.filter(team => team.status !== 'done'));
@@ -1070,6 +1071,7 @@ async function load(forceAdminRender=false) {
     // Device management data is separate and admin-restricted. Refresh after
     // signup changes without blocking the public queue if an RPC fails.
     if(admin) void loadAdminDeviceData();
+    void refreshSignupReviews();
     $('refreshBadge').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
   } catch (error) {
     $('refreshBadge').textContent = 'Refresh failed: ' + explain(error);
@@ -1226,10 +1228,10 @@ function showSignupToast(kind, title, text) {
   signupResultOverlay.dataset.kind = kind;
   const dialog = signupResultOverlay.querySelector('.signup-result-dialog');
   dialog.setAttribute('role',kind === 'error' ? 'alertdialog' : 'dialog');
-  $('signupToastEyebrow').textContent = kind === 'error' ? '⛔ NOT SIGNED UP' : 'YOU ARE ON THE LIST';
+  $('signupToastEyebrow').textContent = kind === 'error' ? '⛔ NOT SIGNED UP' : kind==='pending'?'AWAITING APPROVAL':'YOU ARE ON THE LIST';
   $('signupToastTitle').textContent = title;
   $('signupToastMessage').textContent = text;
-  $('signupResultAction').textContent = kind === 'error' ? 'Fix and try again' : 'Awesome, thanks!';
+  $('signupResultAction').textContent = kind === 'error' ? 'Fix and try again' : kind==='pending'?'Got it':'Awesome, thanks!';
   signupResultOverlay.classList.remove('hidden');
   if (!signupBackdrop.classList.contains('hidden')) signupBackdrop.inert=true;
   setPageInert(true);
@@ -1410,15 +1412,31 @@ $('courtGrid').addEventListener('click',event=>{
   if (join) openSignupModal(join.dataset.joinTeam);
 });
 $('addMorePlayers').addEventListener('click',()=>{
-  const wrap=$('extraPlayersWrap');
-  const expanding=wrap.classList.contains('hidden');
-  wrap.classList.toggle('hidden',!expanding);
-  $('addMorePlayers').setAttribute('aria-expanded',String(expanding));
-  $('addMorePlayers').textContent=expanding?'－ Register one player only':'＋ Register multiple players';
-  $('signupSubmit').textContent=expanding?'Sign up players':'Sign up player';
-  if (expanding) $('extraPlayerNames').focus({preventScroll:true});
-  else $('extraPlayerNames').value='';
+  const n=$('groupPlayerRows').children.length;
+  if(n>=groupCapacity())return;
+  const row=document.createElement('div');row.className='v128-name-row';
+  row.innerHTML='<span class="v128-row-number"></span><label>First name<input class="v128-first" maxlength="45" placeholder="First name" autocomplete="off" required></label><label>Last initial<input class="v128-initial" maxlength="1" placeholder="R" autocapitalize="characters" autocomplete="off" required></label><button class="secondary small v128-remove" type="button" aria-label="Remove player">✕</button>';
+  $('groupPlayerRows').append(row);clearReviewPrompt();syncGroupSignup();row.querySelector('input').focus();
 });
+$('groupPlayerRows').addEventListener('click',event=>{
+  const b=event.target.closest('.v128-remove');if(!b)return;
+  b.closest('.v128-name-row').remove();clearReviewPrompt();syncGroupSignup();
+});
+document.addEventListener('beforeinput',event=>{
+  if(event.target.matches?.('.v128-first,.v128-initial') && event.data && /[0-9]/.test(event.data) && !event.isComposing && event.cancelable)event.preventDefault();
+});
+document.addEventListener('input',event=>{
+  if(!event.target.matches?.('.v128-first,.v128-initial')||event.isComposing)return;
+  const input=event.target;
+  const cleaned=input.value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z]/g,'');
+  if(input.value!==cleaned)input.value=cleaned;
+  if(input.matches('.v128-initial'))input.value=input.value.toUpperCase().slice(0,1);
+  if(input.closest('#groupPlayerRows'))clearReviewPrompt();
+});
+$('teamChoice').addEventListener('change',()=>{clearReviewPrompt();syncGroupSignup();});
+$('cancelDuplicateReview').addEventListener('click',()=>{clearReviewPrompt();$('playerName').focus();});
+$('requestDuplicateReview').addEventListener('click',()=>void submitGroupSignup(true));
+$('refreshDuplicateReviews').addEventListener('click',()=>void refreshSignupReviews());
 $('closeSignup').addEventListener('click',closeSignupModal);
 signupBackdrop.addEventListener('click',event=>{
   if (event.target===signupBackdrop) closeSignupModal();
@@ -1434,65 +1452,111 @@ document.addEventListener('keydown',event=>{
   else if (!event.shiftKey && document.activeElement===last) {event.preventDefault();first.focus();}
 });
 
-$('signupForm').addEventListener('submit',async event => {
-  event.preventDefault();
-  if (!signupResultOverlay.classList.contains('hidden')) return;
-  if (!db) {
-    const text = 'Registration is unavailable because the database is not connected. Please contact an organizer.';
-    displaySignupFailure(new Error(text));
-    return;
-  }
-  const submit = $('signupSubmit');
-  const selectedTeam = $('teamChoice').value;
-  const extraText = $('extraPlayersWrap').classList.contains('hidden') ? '' : $('extraPlayerNames').value;
-  const entries = [$('playerName').value, ...extraText.split(/\r?\n/)].map(s=>s.trim()).filter(Boolean);
-  let names;
-  try {
-    if (registrationClosed) throw new Error('Registrations have ended for today. Please come back next session.');
-    if (!selectedTeam) throw new Error('Select a team first.');
-    if (entries.length === 0) throw new Error('Enter at least one player name.');
-    if (entries.length > 50) throw new Error('You can register up to 50 people in one submission.');
-    names = entries.map(name=>validName(name));
-    const unique=new Set(names.map(normalizedPlayerName));
-    if (unique.size !== names.length) throw new Error('The list contains duplicate player names.');
-    names.forEach(name=>ensureUniquePlayerName(name));
-    const selected=teamById(selectedTeam);
-    if (!selected || selected.status !== 'waiting') throw new Error('That team is no longer waiting. Refresh and choose another team.');
-    if (teamCount(selected)+names.length > maxTeamSize) { const remaining=Math.max(0,maxTeamSize-teamCount(selected)); throw new Error(`Only ${remaining} ${remaining===1?'spot':'spots'} available on that team. No one in your group was registered.`); }
-  } catch(error) { displaySignupFailure(error); return; }
-  submit.disabled = true;
-  try {
-    // One RPC transaction for every name: either the entire group succeeds,
-    // or the database rolls back every member, including when two phones
-    // race to fill the last open spots.
-    if (!storeOwned(OWNED_PLAYERS_KEY,ownedPlayers)) {
-      throw new Error('Private signup storage is unavailable on this device. Enable browser storage and retry.');
-    }
-    const device_token=getDeviceId();
-    const registrations=names.map(name=>({name,token:privateToken(),device_token}));
-    const ids=await rpc('signup_players_batch_owned',{
-      selected_team:selectedTeam,registrations
-    });
-    if (!Array.isArray(ids) || ids.length !== registrations.length) {
-      throw new Error('Signup response was incomplete. Please check the team roster before trying again.');
-    }
-    registrations.forEach((entry,i)=>{ownedPlayers[ids[i]]=entry.token;});
-    const savedTokens=storeOwned(OWNED_PLAYERS_KEY,ownedPlayers);
-    setFollow(selectedTeam);
-    $('playerName').value='';
-    $('extraPlayerNames').value='';
-    try {await load();} catch(error){console.warn('Queue refresh after successful signup:',error);}
-    const detail=`${names.length===1?'Player successfully registered':'All '+names.length+' players successfully registered'} for ${teamById(selectedTeam)?.name||'the selected team'}!`;
-    message('signupStatus',detail);
-    closeSignupModal();
-    showSignupToast('success','Registration successful!',detail + (savedTokens ? '' : ' Leave Team tokens were not saved on this device; ask an admin if you need a name removed.'));
-  } catch(error) {
-    // With the transaction-based RPC no submitted member should be saved
-    // if any signup fails. Keep every name for correction/retry.
-    displaySignupFailure(error);
-    try {await load();} catch(_){}
-  } finally { submit.disabled=false; }
+// V1.28: structured player names and private review receipts.
+const REVIEW_STORAGE='vb-private-review-v128';
+let signupReviewReceipts={};
+try{signupReviewReceipts=JSON.parse(localStorage.getItem(REVIEW_STORAGE)||'{}')||{};}catch(_){}
+let reviewRefreshBusy=false,groupSubmitting=false;
+function groupCapacity(){const t=teamById($('teamChoice').value);return t?Math.max(0,maxTeamSize-teamCount(t)):maxTeamSize;}
+function syncGroupSignup(){
+  const host=$('groupPlayerRows');if(!host)return;
+  const n=host.children.length,cap=groupCapacity();
+  [...host.children].forEach((row,i)=>{row.querySelector('.v128-row-number').textContent=i+1;const b=row.querySelector('.v128-remove');if(b)b.setAttribute('aria-label','Remove player '+(i+1));});
+  $('groupCapacity').textContent=n+' player'+(n===1?'':'s')+' · '+cap+' open spot'+(cap===1?'':'s');
+  $('addMorePlayers').disabled=groupSubmitting||!db||n>=Math.min(cap,50);
+  $('signupSubmit').textContent=n===1?'Sign up player':'Sign up '+n+' players';
+  $('signupSubmit').disabled=groupSubmitting||!db;
+}
+function clearReviewPrompt(){$('duplicateReviewPrompt').classList.add('hidden');$('duplicateReviewMatches').replaceChildren();}
+function realPlayerName(first,initial){
+  first=String(first||'').trim().normalize('NFC');initial=String(initial||'').trim().normalize('NFC').toUpperCase();
+  if(!/^[A-Za-z]+$/.test(first)||first.length>45||!/^[A-Z]$/.test(initial))
+    throw new Error('Enter a real first name and exactly one last initial for every player (example: Alex R). Use A–Z letters only.');
+  return validName(first+' '+initial);
+}
+function resetGroupSignup(){
+  $('playerName').value='';$('playerInitial').value='';
+  [...$('groupPlayerRows').children].slice(1).forEach(row=>row.remove());clearReviewPrompt();syncGroupSignup();
+}
+function renderReviewReceipts(){
+  const host=$('mySignupReviews');if(!host)return;
+  host.innerHTML=Object.values(signupReviewReceipts).map(r=>`<div class="v128-review-receipt"><strong>${safe((r.names||[]).join(', '))}</strong><div class="hint">${safe(r.teamName)} · ${safe(({approved:'Approved — check your team',rejected:'Not approved',expired:'Request expired',missing:'Request not found — ask an admin before retrying'})[r.state]||'Awaiting admin approval — no spot reserved')}</div>${['approved','rejected','expired','missing'].includes(r.state)?`<button type="button" class="secondary small" data-dismiss-review="${safe(r.id)}">Dismiss</button>`:''}</div>`).join('');
+}
+$('mySignupReviews').addEventListener('click',event=>{
+  const b=event.target.closest('[data-dismiss-review]');if(!b)return;
+  delete signupReviewReceipts[b.dataset.dismissReview];storeOwned(REVIEW_STORAGE,signupReviewReceipts);renderReviewReceipts();
 });
+function acceptReviewIds(receipt,ids){
+  if(!Array.isArray(ids)||!receipt.tokens||ids.length!==receipt.tokens.length)return false;
+  ids.forEach((id,i)=>{ownedPlayers[id]=receipt.tokens[i];});
+  if(!storeOwned(OWNED_PLAYERS_KEY,ownedPlayers))return false;
+  receipt.state='approved';delete receipt.tokens;delete receipt.secret;return true;
+}
+async function refreshSignupReviews(){
+  if(!db||reviewRefreshBusy||document.hidden)return;reviewRefreshBusy=true;
+  try{
+    const receipts=Object.values(signupReviewReceipts).filter(r=>r.secret);
+    if(receipts.length){
+      const results=await rpc('vb_signup_review_status_v128',{p_requests:receipts.map(r=>({id:r.id,secret:r.secret}))});
+      for(const row of results||[]){
+        const r=signupReviewReceipts[row.id];if(!r)continue;
+        if(row.state==='approved'){if(acceptReviewIds(r,row.ids))setFollow(r.teamId);}
+        else{r.state=row.state;if(['rejected','expired','missing'].includes(row.state)){delete r.tokens;delete r.secret;}}
+      }
+      storeOwned(REVIEW_STORAGE,signupReviewReceipts);renderReviewReceipts();renderMySignups();
+    }
+    if(admin){
+      const data=await rpc('vb_admin_signup_reviews_v128',{});if(!admin)return;
+      const rows=data?.pending||[];
+      $('duplicateReviewCount').textContent=rows.length;
+      $('duplicateReviewList').innerHTML=rows.length?rows.map(r=>`<article class="v128-admin-card"><strong>${safe(r.names.join(', '))}</strong><div class="hint">${safe(r.team_name)} · ${r.names.length} player(s) · no spots reserved · browser ${safe(r.browser)}</div><div class="v128-match-list">${(r.conflicts||[]).map(m=>`<div>${safe(m.name)} ↔ ${safe(m.match)} (${safe(m.team)})</div>`).join('')}</div><div class="actions"><button class="primary small" data-action="approveSignupReview" data-id="${safe(r.id)}">Approve group</button><button class="danger small" data-action="rejectSignupReview" data-id="${safe(r.id)}">Reject</button><button class="secondary small" data-action="banSignupReview" data-id="${safe(r.id)}">Reject + ban browser</button></div></article>`).join(''):'<p class="hint">No pending duplicate requests.</p>';
+      $('duplicateReviewBans').innerHTML=(data?.blocks||[]).map(r=>`<div class="v128-admin-card">Browser ${safe(r.browser)} <button class="secondary small" data-action="unbanSignupReview" data-id="${safe(r.key)}">Unban</button></div>`).join('')||'<p class="hint">No review-related browser bans.</p>';
+    }
+  }catch(error){if(admin)$('duplicateReviewList').textContent='Review unavailable: '+publicSignupFailure(error);}
+  finally{reviewRefreshBusy=false;}
+}
+renderReviewReceipts();
+$('openMySignups').addEventListener('click',()=>void refreshSignupReviews());
+async function submitGroupSignup(confirmReview=false){
+  if(groupSubmitting||!signupResultOverlay.classList.contains('hidden'))return;
+  if(!db){displaySignupFailure(new Error('Registration is unavailable. Contact an admin.'));return;}
+  const selectedTeam=$('teamChoice').value;let names;
+  try{
+    if(registrationClosed)throw new Error('Registrations have ended for today.');
+    if(!selectedTeam)throw new Error('Select a team first.');
+    names=[...$('groupPlayerRows').children].map(row=>realPlayerName(row.querySelector('.v128-first').value,row.querySelector('.v128-initial').value));
+    if(new Set(names.map(normalizedPlayerName)).size!==names.length)throw new Error('The list contains duplicate player names.');
+    const selected=teamById(selectedTeam);
+    if(!selected||selected.status!=='waiting')throw new Error('That team is no longer waiting. Choose another team.');
+    if(teamCount(selected)+names.length>maxTeamSize)throw new Error('Not enough spots available for this group.');
+  }catch(error){displaySignupFailure(error);return;}
+  groupSubmitting=true;syncGroupSignup();$('requestDuplicateReview').disabled=true;
+  let receipt;
+  try{
+    const registrations=names.map(name=>({name,token:privateToken(),device_token:getDeviceId()}));
+    receipt={id:privateToken(),secret:privateToken(),teamId:selectedTeam,teamName:teamById(selectedTeam)?.name||'Selected team',names,tokens:registrations.map(x=>x.token),state:'pending'};
+    signupReviewReceipts[receipt.id]=receipt;
+    if(!storeOwned(REVIEW_STORAGE,signupReviewReceipts)||!storeOwned(OWNED_PLAYERS_KEY,ownedPlayers))throw new Error('Enable browser storage to save your private signup receipt.');
+    const result=await rpc('vb_signup_group_v128',{p_team:selectedTeam,p_registrations:registrations,p_request_id:receipt.id,p_secret:receipt.secret,p_confirm_review:confirmReview});
+    if(result?.state==='review_required'){
+      delete signupReviewReceipts[receipt.id];storeOwned(REVIEW_STORAGE,signupReviewReceipts);
+      $('duplicateReviewMatches').innerHTML=(result.conflicts||[]).map(m=>`<div class="v128-match-list"><strong>${safe(m.name)}</strong> resembles ${safe(m.match)} · ${safe(m.team)}</div>`).join('');
+      $('duplicateReviewPrompt').classList.remove('hidden');$('duplicateReviewPrompt').scrollIntoView({block:'nearest'});$('requestDuplicateReview').focus();return;
+    }
+    if(result?.state==='pending'){
+      resetGroupSignup();renderReviewReceipts();closeSignupModal();
+      showSignupToast('pending','Approval requested','No team spots are reserved yet. Ask an admin to review your group, then check My Signups.');return;
+    }
+    if(result?.state!=='approved'||!acceptReviewIds(receipt,result.ids))throw new Error('Check My Signups before trying again. Your private receipt can recover the registration.');
+    delete signupReviewReceipts[receipt.id];storeOwned(REVIEW_STORAGE,signupReviewReceipts);
+    setFollow(selectedTeam);resetGroupSignup();closeSignupModal();await load();
+    showSignupToast('success','Registration successful!',names.length+' player'+(names.length===1?'':'s')+' registered for '+receipt.teamName+'!');
+  }catch(error){
+    if(receipt && error?.code && !/^PGRST0/.test(error.code)){delete signupReviewReceipts[receipt.id];storeOwned(REVIEW_STORAGE,signupReviewReceipts);}
+    renderReviewReceipts();displaySignupFailure(error);
+  }finally{groupSubmitting=false;syncGroupSignup();$('requestDuplicateReview').disabled=false;}
+}
+$('signupForm').addEventListener('submit',event=>{event.preventDefault();void submitGroupSignup(false);});
 // Subs must already have an active signup owned on this device on a team
 // at least three positions behind first. Server enforces the same restriction.
 // Opening exception: the first four teams sent to play may use a registered
@@ -1520,7 +1584,7 @@ $('courtGrid').addEventListener('submit',async event => {
   let subName, token, sourceId=null;
   try {
     if (joiningNew) {
-      subName=validName($('subNewName')?.value||'');
+      subName=realPlayerName($('subNewName')?.value,$('subNewInitial')?.value);
       ensureUniquePlayerName(subName);
       token=privateToken();
     } else {
@@ -1538,7 +1602,7 @@ $('courtGrid').addEventListener('submit',async event => {
   try {
     if (!storeOwned(OWNED_SUBS_KEY,ownedSubs)) throw new Error('Enable browser storage to register a removable sub spot.');
     if (registrationClosed) throw new Error('Substitute registration is closed for today.');
-    const id=await rpc('join_first_team_as_sub_v114',{
+    const id=await rpc('vb_join_sub_v128',{
       sub_name:subName, sub_position:original?.preferred_position||'Flexible / Any',
       source_player_id:sourceId,leave_token:token,device_token:getDeviceId()
     });
@@ -2004,6 +2068,12 @@ $('adminSection').addEventListener('click',async event => {
   const {action,id} = target.dataset;
   const team = teamById(id), player = players.find(item => item.id===id), court = courtById(id);
 
+  if(['approveSignupReview','rejectSignupReview','banSignupReview','unbanSignupReview'].includes(action)){
+    if(action==='banSignupReview'&&!confirm('Reject this group and block new registrations from this browser? Shared phones may be affected. Existing signups will not be removed.'))return;
+    const mode=({approveSignupReview:'approve',rejectSignupReview:'reject',banSignupReview:'ban',unbanSignupReview:'unban'})[action];
+    await runAdmin(()=>rpc('vb_admin_decide_signup_v128',{p_id:id,p_action:mode}),mode==='approve'?'Group approved.':mode==='unban'?'Browser unblocked.':'Request rejected.');
+    void refreshSignupReviews();return;
+  }
   if (action==='deviceOnlyBan') {
     const kind=target.dataset.deviceKind;
     const known = kind==='sub'?subs.find(item=>item.id===id):player;
