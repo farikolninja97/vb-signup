@@ -340,8 +340,27 @@ const sortCourts = values => [...values].sort((a,b) =>
 const roster = team => players.filter(player => player.team_id === team.id);
 const teamSubs = team => subs.filter(sub => sub.team_id === team.id);
 const teamCount = team => roster(team).length + teamSubs(team).length;
+// V1.27: public substitute status is keyed by the original signup ID, never a name.
+let lastSubAssignments = new Map();
+function publicSubLabel(player) {
+  const targets = [...new Set(subs.filter(sub=>String(sub.source_player_id)===String(player.id))
+    .map(sub=>teamById(sub.team_id)).filter(team=>team && team.status!=='done').map(team=>team.name))];
+  if(targets.length) return 'Subbing for '+targets.join(', ');
+  const last=lastSubAssignments.get(String(player.id));
+  return last ? 'Last sub: '+last.team_name : '';
+}
+function publicRosterChip(player,renderName=playerHtml) {
+  const label=publicSubLabel(player);
+  return `<span class="roster-chip${label?' sub-roster-chip':''}">${renderName(player)}${label?` <span class="sub-tag public-sub-target" title="Player may still be on court">${safe(label)}</span>`:''}</span>`;
+}
+function subAssignmentMap(rows,sessionStart) {
+  return new Map((rows||[]).filter(row=>row.session_started_at==null || sessionStart==null
+    ? row.session_started_at==null && sessionStart==null
+    : new Date(row.session_started_at).getTime()===new Date(sessionStart).getTime()
+  ).map(row=>[String(row.source_player_id),row]));
+}
 const formattedTeamRoster = team => [
-  ...roster(team).map(playerHtml),
+  ...roster(team).map(player=>publicRosterChip(player)),
   ...teamSubs(team).map(item=>`<span class="directory-sub-name">${playerHtml(item)} <span class="sub-tag">SUB</span></span>`)
 ].join(' · ');
 function myTeamRank(player,waiting) {
@@ -577,7 +596,7 @@ function teamCard(team,isNext=false,place=1) {
       ${isNext?'<div class="next-callout">FIRST IN LINE · NEXT AVAILABLE COURT</div>':''}
       ${count<maxTeamSize && !registrationClosed ? `<button type="button" class="secondary small join-team-button" data-join-team="${safe(team.id)}" aria-label="Join ${safe(team.name)} with ${maxTeamSize-count} open spots">＋ Join Team · ${maxTeamSize-count} ${maxTeamSize-count===1?'spot':'spots'} open</button>` : `<span class="team-full-badge">${registrationClosed?'Registration closed':'Team full'}</span>`}
       <div class="queue-roster">${count ? [
-        ...items.map(player=>`<span class="roster-chip">${lineupPlayerHtml(player)}</span>`),
+        ...items.map(player=>publicRosterChip(player,lineupPlayerHtml)),
         ...standIns.map(sub=>`<span class="roster-chip sub-roster-chip">${lineupPlayerHtml(sub)} <span class="sub-tag">SUB</span></span>`)
       ].join(''):'<span class="roster-empty">No players signed up yet</span>'}</div>
       ${ownedTeamActions(team,items,standIns)}
@@ -1026,9 +1045,10 @@ async function load(forceAdminRender=false) {
       db.from('players').select('*').order('created_at'),
       db.from('team_subs').select('id,team_id,name,preferred_position,source_player_id,created_at').order('created_at'),
       db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,sub_restrictions_disabled,maintenance_paused').eq('id',true).single(),
-      db.from('completed_teams').select('id,team_name,roster,completed_at').gte('completed_at',new Date(Date.now()-30*86400000).toISOString()).order('completed_at',{ascending:false}).limit(1000)
+      db.from('completed_teams').select('id,team_name,roster,completed_at').gte('completed_at',new Date(Date.now()-30*86400000).toISOString()).order('completed_at',{ascending:false}).limit(1000),
+      db.from('vb_last_sub_assignment').select('source_player_id,team_name,session_started_at')
     ]);
-    for (const result of results) if (result.error) throw result.error;
+    for (const result of results.slice(0,6)) if (result.error) throw result.error;
     if (readVersion !== latestRead) return;
     [courts,teams,players,subs] = results.slice(0,4).map(result => result.data);
     maxTeamSize = results[4].data.max_team_size;
@@ -1041,6 +1061,9 @@ async function load(forceAdminRender=false) {
     savedSiteTheme = results[4].data.site_theme || 'default';
     if (!themePreviewPending) applyTheme(savedSiteTheme);
     completed = results[5].data;
+    // An unapplied migration must not prevent the existing queue from loading.
+    if(results[6].error) console.warn('Retained sub assignments unavailable:',results[6].error.message);
+    lastSubAssignments = subAssignmentMap(results[6].data,sessionStartedAt);
     renderPublic();
     if (forceAdminRender) document.activeElement?.blur?.();
     renderAdmin();
