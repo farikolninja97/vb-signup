@@ -1,0 +1,286 @@
+-- Intermediate Court Queue V1.28 — structured A–Z player names and duplicate review.
+-- Apply after V1.27, before the frontend. Back up the database first.
+-- Existing registrations/history are not changed. Old cached registration pages must refresh.
+begin;
+
+-- Verify existing registration RPCs exist. Use their existing argument contracts.
+do $$
+begin
+  if not exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+     where n.nspname='public' and p.proname='signup_players_batch_owned')
+  or not exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+     where n.nspname='public' and p.proname='join_first_team_as_sub_v114') then
+    raise exception 'Missing prior signup migration. Apply previous releases before V1.28.';
+  end if;
+end $$;
+
+create table if not exists public.vb_signup_review_v128 (
+ id uuid primary key,
+ secret_hash text not null,
+ team_id text not null,
+ team_name text not null,
+ session_started_at timestamptz,
+ names jsonb not null,
+ registrations jsonb,
+ device_hash text not null,
+ conflicts jsonb not null default '[]'::jsonb,
+ state text not null check(state in ('pending','approved','rejected','expired')),
+ result_ids jsonb,
+ created_at timestamptz not null default now(),
+ resolved_at timestamptz
+);
+create table if not exists public.vb_signup_review_bans_v128 (
+ device_hash text primary key, created_at timestamptz not null default now()
+);
+alter table public.vb_signup_review_v128 enable row level security;
+alter table public.vb_signup_review_bans_v128 enable row level security;
+revoke all on public.vb_signup_review_v128,public.vb_signup_review_bans_v128 from public,anon,authenticated;
+-- Private request records and ownership tokens are accessible only to server functions.
+create or replace function public.vb_review_hash_v128(p text) returns text
+language sql immutable strict set search_path='' as $$
+ select encode(sha256(convert_to(p,'UTF8')),'hex')
+$$;
+create or replace function public.vb_review_admin_v128() returns boolean
+language sql stable security definer set search_path='' as $$
+ select auth.uid() is not null and exists(select 1 from public.admin_users a where a.user_id=auth.uid())
+$$;
+create or replace function public.vb_name_key_v128(p text) returns text
+language sql immutable set search_path='' as $$
+ select regexp_replace(lower(translate(coalesce(p,''),'ÀÁÂÃÄÅàáâãäåÈÉÊËèéêëÌÍÎÏìíîïÒÓÔÕÖòóôõöÙÚÛÜùúûüÑñÇçÝýÿ','AAAAAAaaaaaaEEEEeeeeIIIIiiiiOOOOOoooooUUUUuuuuNnCcYyy')),'[^a-z]','','g')
+$$;
+create or replace function public.vb_name_first_v128(p text) returns text
+language sql immutable set search_path='' as $$
+ select public.vb_name_key_v128(split_part(btrim(coalesce(p,'')),' ',1))
+$$;
+create or replace function public.vb_name_initial_v128(p text) returns text
+language sql immutable set search_path='' as $$
+ select left(public.vb_name_key_v128(split_part(btrim(coalesce(p,'')),' ',2)),1)
+$$;
+-- Bounded edit distance (insertion/deletion/substitution or adjacent transposition).
+create or replace function public.vb_one_edit_v128(a text,b text) returns boolean
+language plpgsql immutable set search_path='' as $$
+declare i int:=1; j int:=1; edits int:=0; la int:=length(a); lb int:=length(b);
+begin
+ if a=b then return true; end if;
+ if abs(la-lb)>1 then return false; end if;
+ while i<=la and j<=lb loop
+  if substr(a,i,1)=substr(b,j,1) then i:=i+1;j:=j+1;continue;end if;
+  edits:=edits+1;if edits>1 then return false;end if;
+  if la=lb then
+   if i<la and substr(a,i,1)=substr(b,j+1,1) and substr(a,i+1,1)=substr(b,j,1) then i:=i+2;j:=j+2;
+   else i:=i+1;j:=j+1;end if;
+  elsif la>lb then i:=i+1;else j:=j+1;end if;
+ end loop;
+ if i<=la or j<=lb then edits:=edits+1;end if;
+ return edits<=1;
+end $$;
+create or replace function public.vb_name_similar_v128(a text,b text) returns boolean
+language plpgsql immutable set search_path='' as $$
+declare x text:=public.vb_name_first_v128(a);y text:=public.vb_name_first_v128(b);
+ xi text:=public.vb_name_initial_v128(a);yi text:=public.vb_name_initial_v128(b);
+begin
+ if public.vb_name_key_v128(a)=public.vb_name_key_v128(b) then return true;end if;
+ if x=y then return true;end if; -- changed last initial is suspicious, never automatically banned.
+ if xi<>yi and xi<>'' and yi<>'' then return false;end if;
+ if least(length(x),length(y))>=3 and public.vb_one_edit_v128(x,y) then return true;end if;
+ if least(length(x),length(y))>=3 and (x like y||'%' or y like x||'%') then return true;end if;
+ return false;
+end $$;
+create or replace function public.vb_validate_signup_names_v128(p_registrations jsonb) returns void
+language plpgsql set search_path='' as $$
+declare entry jsonb; nm text; dev text; first_dev text; total int;
+begin
+ if jsonb_typeof(p_registrations) is distinct from 'array' then raise exception 'Invalid group registration.';end if;
+ total:=jsonb_array_length(p_registrations);
+ if total<1 or total>50 then raise exception 'Register between 1 and 50 players.';end if;
+ for entry in select value from jsonb_array_elements(p_registrations) loop
+  nm:=entry->>'name';dev:=entry->>'device_token';
+  if nm is null or nm collate "C" !~ '^[A-Za-z]{1,45} [A-Z]$' then
+   raise exception 'Use first name and one last initial, A-Z letters only. Example: Alex R.';
+  end if;
+  if coalesce(length(entry->>'token'),0)<32 or coalesce(length(dev),0)<32 then raise exception 'Invalid private signup token.';end if;
+  if first_dev is null then first_dev:=dev;elsif first_dev<>dev then raise exception 'Invalid group browser.';end if;
+ end loop;
+ if (select count(distinct public.vb_name_key_v128(value->>'name')) from jsonb_array_elements(p_registrations))<>total then
+  raise exception 'The list contains duplicate player names.';
+ end if;
+ if exists(select 1 from public.vb_signup_review_bans_v128 where device_hash=public.vb_review_hash_v128(first_dev)) then
+  raise exception 'This browser is blocked. Contact an admin.';
+ end if;
+end $$;
+
+create or replace function public.vb_signup_conflicts_v128(p_registrations jsonb) returns jsonb
+language sql stable security definer set search_path='' as $$
+ with entries as (
+  select value->>'name' name, ordinality i from jsonb_array_elements(p_registrations) with ordinality
+ ), existing as (
+  select p.name,t.name team from public.players p join public.teams t on t.id=p.team_id
+  union all
+  select s.name,t.name from public.team_subs s join public.teams t on t.id=s.team_id where s.source_player_id is null
+ ), matches as (
+  select e.name,x.name match,x.team,public.vb_name_key_v128(e.name)=public.vb_name_key_v128(x.name) exact
+  from entries e cross join existing x where public.vb_name_similar_v128(e.name,x.name)
+  union
+  select e.name,x.name,'Same group',false from entries e join entries x on x.i<e.i
+  where public.vb_name_similar_v128(e.name,x.name)
+ )
+ select coalesce(jsonb_agg(to_jsonb(m)),'[]'::jsonb) from (select * from matches limit 100) m
+$$;
+-- Keep the old atomic registration RPC as an internal implementation. Its existing
+-- capacity, profanity, browser/name ban, ownership, and session checks are retained.
+create or replace function public.vb_signup_group_v128(
+ p_team public.teams.id%type,p_registrations jsonb,p_request_id uuid,p_secret uuid,p_confirm_review boolean default false
+) returns jsonb language plpgsql security definer set search_path='' as $$
+declare q public.queue_settings%rowtype; t public.teams%rowtype; r public.vb_signup_review_v128%rowtype;
+ conflicts jsonb; ids jsonb; names jsonb; dh text; max_pending int;
+begin
+ perform pg_advisory_xact_lock(12828128);
+ select * into q from public.queue_settings where id=true;
+ if not found or q.registration_closed then raise exception 'Registration is closed.';end if;
+ if q.maintenance_paused then raise exception 'Admin Work in process. Contact admin for more information.';end if;
+ select * into r from public.vb_signup_review_v128 where id=p_request_id;
+ if found then
+  if r.secret_hash<>public.vb_review_hash_v128(p_secret::text) then raise exception 'Invalid request receipt.';end if;
+  return jsonb_build_object('state',r.state,'ids',r.result_ids);
+ end if;
+ perform public.vb_validate_signup_names_v128(p_registrations);
+ select * into t from public.teams where id=p_team;
+ if not found or t.status<>'waiting' then raise exception 'That team is no longer waiting.';end if;
+ if (select count(*) from public.players where team_id=p_team)+(select count(*) from public.team_subs where team_id=p_team)+jsonb_array_length(p_registrations)>q.max_team_size then
+  raise exception 'Not enough spots available for this group.';
+ end if;
+ conflicts:=public.vb_signup_conflicts_v128(p_registrations);
+ if exists(select 1 from jsonb_array_elements(conflicts) m where (m->>'exact')::boolean) then
+  raise exception 'That name is already registered.';
+ end if;
+ select jsonb_agg(value->>'name' order by ordinality) into names from jsonb_array_elements(p_registrations) with ordinality;
+ dh:=public.vb_review_hash_v128(p_registrations->0->>'device_token');
+ if jsonb_array_length(conflicts)>0 then
+  if not p_confirm_review then return jsonb_build_object('state','review_required','conflicts',conflicts);end if;
+  select count(*) into max_pending from public.vb_signup_review_v128 where device_hash=dh and state='pending' and session_started_at is not distinct from q.session_started_at;
+  if max_pending>=3 then raise exception 'You already have pending requests. Ask an admin to review them.';end if;
+  insert into public.vb_signup_review_v128(id,secret_hash,team_id,team_name,session_started_at,names,registrations,device_hash,conflicts,state)
+  values(p_request_id,public.vb_review_hash_v128(p_secret::text),p_team::text,t.name,q.session_started_at,names,p_registrations,dh,conflicts,'pending');
+  return jsonb_build_object('state','pending');
+ end if;
+ ids:=to_jsonb(public.signup_players_batch_owned(selected_team=>p_team,registrations=>p_registrations));
+ if jsonb_typeof(ids) is distinct from 'array' or jsonb_array_length(ids)<>jsonb_array_length(p_registrations) then raise exception 'Registration response was incomplete.';end if;
+ insert into public.vb_signup_review_v128(id,secret_hash,team_id,team_name,session_started_at,names,device_hash,state,result_ids,resolved_at)
+ values(p_request_id,public.vb_review_hash_v128(p_secret::text),p_team::text,t.name,q.session_started_at,names,dh,'approved',ids,now());
+ return jsonb_build_object('state','approved','ids',ids);
+end $$;
+
+create or replace function public.vb_signup_review_status_v128(p_requests jsonb) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare item jsonb; r public.vb_signup_review_v128%rowtype; start_time timestamptz; result jsonb:='[]'::jsonb; st text;
+begin
+ if jsonb_typeof(p_requests) is distinct from 'array' or jsonb_array_length(p_requests)>100 then raise exception 'Invalid request receipts.';end if;
+ select session_started_at into start_time from public.queue_settings where id=true;
+ for item in select value from jsonb_array_elements(p_requests) loop
+  select * into r from public.vb_signup_review_v128 where id=(item->>'id')::uuid and secret_hash=public.vb_review_hash_v128(item->>'secret');
+  if not found then st:='missing';
+  elsif r.state='pending' and (r.session_started_at is distinct from start_time or r.created_at<now()-interval '24 hours') then st:='expired';
+  else st:=r.state;end if;
+  result:=result||jsonb_build_array(jsonb_build_object('id',item->>'id','state',st,'ids',case when st='approved' then r.result_ids else null end));
+ end loop;
+ return result;
+end $$;
+
+create or replace function public.vb_admin_signup_reviews_v128() returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare start_time timestamptz; pending jsonb; blocks jsonb;
+begin
+ if not public.vb_review_admin_v128() then raise exception 'Admin access required.';end if;
+ select session_started_at into start_time from public.queue_settings where id=true;
+ select coalesce(jsonb_agg(to_jsonb(r) order by r.created_at),'[]'::jsonb) into pending from
+ (select id,team_name,names,conflicts,left(device_hash,10) browser,created_at from public.vb_signup_review_v128
+  where state='pending' and session_started_at is not distinct from start_time and created_at>=now()-interval '24 hours') r;
+ select coalesce(jsonb_agg(jsonb_build_object('key',device_hash,'browser',left(device_hash,10))),'[]'::jsonb) into blocks from public.vb_signup_review_bans_v128;
+ return jsonb_build_object('pending',pending,'blocks',blocks);
+end $$;
+
+create or replace function public.vb_admin_decide_signup_v128(p_id text,p_action text) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare r public.vb_signup_review_v128%rowtype; q public.queue_settings%rowtype; t public.teams%rowtype; ids jsonb; conflicts jsonb;
+begin
+ if not public.vb_review_admin_v128() then raise exception 'Admin access required.';end if;
+ perform pg_advisory_xact_lock(12828128);
+ if p_action='unban' then delete from public.vb_signup_review_bans_v128 where device_hash=p_id;return '{}'::jsonb;end if;
+ select * into r from public.vb_signup_review_v128 where id=p_id::uuid for update;
+ if not found or r.state<>'pending' then raise exception 'Request is no longer pending.';end if;
+ if p_action in ('reject','ban') then
+  if p_action='ban' then
+   insert into public.vb_signup_review_bans_v128(device_hash) values(r.device_hash) on conflict do nothing;
+   update public.vb_signup_review_v128 set state='rejected',registrations=null,resolved_at=now() where device_hash=r.device_hash and state='pending';
+  else update public.vb_signup_review_v128 set state='rejected',registrations=null,resolved_at=now() where id=r.id;end if;
+  return jsonb_build_object('state','rejected');
+ end if;
+ if p_action<>'approve' then raise exception 'Invalid review action.';end if;
+ select * into q from public.queue_settings where id=true;
+ if q.registration_closed or q.maintenance_paused then raise exception 'Resume the queue before approving registrations.';end if;
+ if r.session_started_at is distinct from q.session_started_at or r.created_at<now()-interval '24 hours' then raise exception 'This request expired.';end if;
+ select * into t from public.teams where id::text=r.team_id;
+ if not found or t.status<>'waiting' then raise exception 'That team is no longer waiting. Reject this request and ask the group to choose another team.';end if;
+ perform public.vb_validate_signup_names_v128(r.registrations);
+ conflicts:=public.vb_signup_conflicts_v128(r.registrations);
+ if exists(select 1 from jsonb_array_elements(conflicts) m where (m->>'exact')::boolean) then raise exception 'That name is already registered. Reject or resolve the existing signup first.';end if;
+ ids:=to_jsonb(public.signup_players_batch_owned(selected_team=>t.id,registrations=>r.registrations));
+ if jsonb_typeof(ids) is distinct from 'array' or jsonb_array_length(ids)<>jsonb_array_length(r.registrations) then raise exception 'Registration response was incomplete.';end if;
+ update public.vb_signup_review_v128 set state='approved',result_ids=ids,registrations=null,resolved_at=now() where id=r.id;
+ return jsonb_build_object('state','approved');
+end $$;
+
+create or replace function public.vb_join_sub_v128(
+ sub_name text,sub_position text,source_player_id public.players.id%type,leave_token text,device_token text
+) returns jsonb language plpgsql security definer set search_path='' as $$
+declare conflicts jsonb;
+begin
+ perform pg_advisory_xact_lock(12828128);
+ if exists(select 1 from public.vb_signup_review_bans_v128 b where b.device_hash=public.vb_review_hash_v128(device_token)) then
+  raise exception 'This browser is blocked. Contact an admin.';
+ end if;
+ if source_player_id is null then
+  if sub_name is null or sub_name collate "C" !~ '^[A-Za-z]{1,45} [A-Z]$' then raise exception 'Use first name and one last initial, A-Z letters only.';end if;
+  conflicts:=public.vb_signup_conflicts_v128(jsonb_build_array(jsonb_build_object('name',sub_name)));
+  if jsonb_array_length(conflicts)>0 then raise exception 'Possible duplicate name. Register with your original team or ask an admin for help.';end if;
+ end if;
+ -- Existing linked substitutes keep their original registration name and token.
+ return to_jsonb(public.join_first_team_as_sub_v114(sub_name=>sub_name,sub_position=>sub_position,source_player_id=>source_player_id,leave_token=>leave_token,device_token=>device_token));
+end $$;
+
+-- Revoke direct execution of legacy signup RPCs so cached clients cannot bypass
+-- the new wrapper. Internal SECURITY DEFINER calls retain owner access.
+do $$
+declare f record;
+begin
+ for f in select p.oid::regprocedure as signature from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+  where n.nspname='public' and (p.proname like 'signup_player%' or p.proname like 'join_first_team_as_sub%')
+ loop execute format('revoke execute on function %s from public, anon, authenticated',f.signature);end loop;
+ for f in select p.oid::regprocedure as signature from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+  where n.nspname='public' and p.proname like '%\_v128' escape '\'
+ loop execute format('revoke execute on function %s from public, anon, authenticated',f.signature);end loop;
+ for f in select p.oid::regprocedure as signature from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+  where n.nspname='public' and p.proname in ('vb_signup_group_v128','vb_signup_review_status_v128','vb_join_sub_v128')
+ loop execute format('grant execute on function %s to anon,authenticated',f.signature);end loop;
+ for f in select p.oid::regprocedure as signature from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+  where n.nspname='public' and p.proname in ('vb_admin_signup_reviews_v128','vb_admin_decide_signup_v128')
+ loop execute format('grant execute on function %s to authenticated',f.signature);end loop;
+end $$;
+-- Public pages register only through approved RPCs. Do not change update/delete
+-- privileges used by existing admin operations or undo/rotation RPCs.
+revoke insert on public.players,public.team_subs from anon,authenticated;
+-- Purge sensitive registration payloads after a session reset or age-out.
+create or replace function public.vb_expire_signup_reviews_v128() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+ if new.session_started_at is distinct from old.session_started_at then
+  update public.vb_signup_review_v128 set state='expired',registrations=null,resolved_at=now() where state='pending';
+  delete from public.vb_signup_review_v128 where created_at<now()-interval '30 days';
+ end if;
+ return new;
+end $$;
+revoke all on function public.vb_expire_signup_reviews_v128() from public,anon,authenticated;
+drop trigger if exists vb_expire_signup_reviews_v128 on public.queue_settings;
+create trigger vb_expire_signup_reviews_v128 after update of session_started_at on public.queue_settings for each row execute function public.vb_expire_signup_reviews_v128();
+notify pgrst,'reload schema';
+commit;
