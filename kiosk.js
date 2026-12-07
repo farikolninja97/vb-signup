@@ -74,6 +74,13 @@ function showActions() {
   updateKioskDayControls();
   syncKioskMaintenanceUI();
 }
+function kioskSubLabel(person) {
+  return person.isSub ? 'SUB' : (person.subLabel || '');
+}
+function kioskSubBadge(person,cssClass) {
+  const label=kioskSubLabel(person);
+  return label ? `<span class="${cssClass}" title="Player may still be on court">${escapeHtml(label)}</span>` : '';
+}
 function renderFollowingTeams() {
   const upcoming = waiting.slice(1, 3);
   const list = $('kioskFollowingTeams');
@@ -83,7 +90,7 @@ function renderFollowingTeams() {
   }
   list.innerHTML = upcoming.map((team, index) => {
     const players = team.members.length
-      ? `<ul class="kiosk-next-players">${team.members.map(person => `<li title="${escapeHtml(person.name)}"><span>${escapeHtml(person.name)}</span>${person.isSub ? '<small class="kiosk-next-sub">SUB</small>' : ''}</li>`).join('')}</ul>`
+      ? `<ul class="kiosk-next-players">${team.members.map(person => `<li class="${kioskSubLabel(person)?'kiosk-public-sub':''}" title="${escapeHtml(person.name)}"><span>${escapeHtml(person.name)}</span>${kioskSubBadge(person,'kiosk-next-sub')}</li>`).join('')}</ul>`
       : '<div class="kiosk-next-empty-roster">No players signed up yet</div>';
     return `<section class="kiosk-next-team" role="region" tabindex="0" aria-label="${escapeHtml(team.name)} player list, scroll to see all names">
       <div class="kiosk-next-team-heading"><strong>${escapeHtml(team.name)}</strong><span>${team.members.length}/${maxSize}</span></div>
@@ -122,7 +129,7 @@ function draw() {
   const count = first.members.length;
   $('kioskPlayerCount').textContent = `${count} / ${maxSize} players`;
   $('kioskRoster').innerHTML = count
-    ? first.members.map(person => `<article class="kiosk-person"><div class="kiosk-name">${escapeHtml(person.name)}${person.isSub ? '<span class="kiosk-sub">SUB</span>' : ''}</div>${showPlayerPositions && person.preferred_position && person.preferred_position !== 'Flexible / Any' ? `<div class="kiosk-position">${escapeHtml(person.preferred_position)}</div>` : ''}</article>`).join('')
+    ? first.members.map(person => `<article class="kiosk-person${kioskSubLabel(person)?' kiosk-public-sub':''}"><div class="kiosk-name">${escapeHtml(person.name)}${kioskSubBadge(person,'kiosk-sub')}</div>${showPlayerPositions && person.preferred_position && person.preferred_position !== 'Flexible / Any' ? `<div class="kiosk-position">${escapeHtml(person.preferred_position)}</div>` : ''}</article>`).join('')
     : '<div class="kiosk-empty">This team does not have any players signed up yet.</div>';
   showActions();
 }
@@ -142,16 +149,33 @@ async function load() {
     const results = await Promise.all([
       db.from('teams').select('id,name,status,queue_order,created_at').eq('status','waiting').order('queue_order'),
       db.from('players').select('id,team_id,name,preferred_position,created_at').order('created_at'),
-      db.from('team_subs').select('id,team_id,name,preferred_position,created_at').order('created_at'),
+      db.from('team_subs').select('id,team_id,name,preferred_position,source_player_id,created_at').order('created_at'),
       db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,maintenance_paused').eq('id',true).maybeSingle(),
-      db.from('completed_teams').select('id,team_name,roster,completed_at').order('id',{ascending:false}).limit(1)
+      db.from('completed_teams').select('id,team_name,roster,completed_at').order('id',{ascending:false}).limit(1),
+      db.from('vb_last_sub_assignment').select('source_player_id,team_name,session_started_at')
     ]);
-    for (const result of results) if (result.error) throw result.error;
-    const [teamRows, playerRows, subRows, settings, history] = results;
+    for (const result of results.slice(0,5)) if (result.error) throw result.error;
+    const [teamRows, playerRows, subRows, settings, history, retained] = results;
+    const sessionStart=settings.data?.session_started_at || null;
+    const teamNames=new Map((teamRows.data||[]).map(team=>[String(team.id),team.name]));
+    const activeTargets=new Map();
+    for(const sub of subRows.data||[]) {
+      const name=teamNames.get(String(sub.team_id));
+      if(sub.source_player_id==null || !name) continue;
+      const id=String(sub.source_player_id);
+      if(!activeTargets.has(id)) activeTargets.set(id,new Set());
+      activeTargets.get(id).add(name);
+    }
+    const saved=new Map((retained.data||[]).filter(row=>row.session_started_at==null || sessionStart==null
+      ? row.session_started_at==null && sessionStart==null
+      : new Date(row.session_started_at).getTime()===new Date(sessionStart).getTime()).map(row=>[String(row.source_player_id),row.team_name]));
+    if(retained.error) console.warn('Retained sub assignments unavailable:',retained.error.message);
     const members = new Map();
     for (const row of playerRows.data ?? []) {
       if (!members.has(row.team_id)) members.set(row.team_id, []);
-      members.get(row.team_id).push({...row,isSub:false});
+      const id=String(row.id), active=activeTargets.get(id), last=saved.get(id);
+      const subLabel=active?.size ? 'Subbing for '+[...active].join(', ') : last ? 'Last sub: '+last : '';
+      members.get(row.team_id).push({...row,isSub:false,subLabel});
     }
     for (const row of subRows.data ?? []) {
       if (!members.has(row.team_id)) members.set(row.team_id, []);
