@@ -916,9 +916,24 @@ function adminDeviceCodeMarkup(kind,id) {
   const code=adminDeviceCode(kind,id);
   return `<span class="admin-device-code" title="Browser registration code, not a physical phone ID">Browser: ${code?safe(code):'Not available'}</span>`;
 }
+// V1.30: browser approval restrictions are separate from hard browser bans.
+let adminSoftSignups=new Map();
+let browserLinkSignature='';
+async function linkOwnedBrowser(){
+  if(!db)return;
+  const claims=[...players.filter(p=>ownedPlayers[p.id]).map(p=>({kind:'player',id:p.id,token:ownedPlayers[p.id]})),...subs.filter(p=>ownedSubs[p.id]).map(p=>({kind:'sub',id:p.id,token:ownedSubs[p.id]}))];
+  if(!claims.length)return;
+  try{
+    const device=getDeviceId();const signature=device+'|'+claims.map(c=>c.kind+':'+c.id).sort().join('|');
+    if(signature===browserLinkSignature)return;
+    await rpc('vb_bind_review_browser_v130',{p_device:device,p_claims:claims});browserLinkSignature=signature;
+  }catch(error){console.warn('Browser approval link unavailable:',error?.message);}
+}
 function adminDeviceBanButton(kind,id) {
   const code=adminDeviceCode(kind,id);
-  return `<button type="button" class="secondary small" data-action="deviceOnlyBan" data-device-kind="${kind}" data-id="${safe(id)}" ${!code?'disabled title="No browser identifier for this signup"':''}>Ban Browser Only</button>`;
+  const restriction=adminSoftSignups.get(`${kind}:${id}`);
+  return `<button type="button" class="secondary small" data-action="deviceOnlyBan" data-device-kind="${kind}" data-id="${safe(id)}" ${!code?'disabled title="No browser identifier for this signup"':''}>Ban Browser Only</button>
+  <button type="button" class="secondary small v130-soft-button${restriction?.restricted?' is-restricted':''}" data-action="${restriction?.restricted?'removeSoftBrowser':'softBrowser'}" data-device-kind="${kind}" data-id="${safe(id)}" ${!restriction?'disabled title="Ask the original signup browser to refresh"':''}>${restriction?.restricted?'Remove Approval Requirement':'Require Browser Approval'}</button>`;
 }
 function renderBlockedDevices() {
   const host=$('blockedDeviceList');
@@ -1071,6 +1086,7 @@ async function load(forceAdminRender=false) {
     // Device management data is separate and admin-restricted. Refresh after
     // signup changes without blocking the public queue if an RPC fails.
     if(admin) void loadAdminDeviceData();
+    void linkOwnedBrowser();
     void refreshSignupReviews();
     $('refreshBadge').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
   } catch (error) {
@@ -1108,6 +1124,7 @@ async function checkAdmin() {
     // Drop previous admin-only codes from the DOM after logout as well.
     $('adminPlayers').replaceChildren();
     $('blockedDeviceList').replaceChildren();
+    adminSoftSignups.clear();$('browserApprovalList').replaceChildren();$('duplicateReviewList').replaceChildren();$('duplicateReviewBans').replaceChildren();$('duplicateReviewCount').textContent='0';
   }
   renderPublic(); // Admins bypass the PIN; everyone else must enter it at each rotation.
 }
@@ -1482,7 +1499,7 @@ function resetGroupSignup(){
 }
 function renderReviewReceipts(){
   const host=$('mySignupReviews');if(!host)return;
-  host.innerHTML=Object.values(signupReviewReceipts).map(r=>`<div class="v128-review-receipt"><strong>${safe((r.names||[]).join(', '))}</strong><div class="hint">${safe(r.teamName)} · ${safe(({approved:'Approved — check your team',rejected:'Not approved',expired:'Request expired',missing:'Request not found — ask an admin before retrying'})[r.state]||'Awaiting admin approval — no spot reserved')}</div>${['approved','rejected','expired','missing'].includes(r.state)?`<button type="button" class="secondary small" data-dismiss-review="${safe(r.id)}">Dismiss</button>`:''}</div>`).join('');
+  host.innerHTML=Object.values(signupReviewReceipts).map(r=>`<div class="v128-review-receipt"><strong>${safe((r.names||[]).join(', '))}${r.kind==='sub'?' · SUB':''}</strong><div class="hint">${safe(r.teamName)} · ${safe(({approved:'Approved — check your team',rejected:'Not approved',expired:'Request expired',missing:'Request not found — ask an admin before retrying'})[r.state]||'Awaiting admin approval — no spot reserved')}</div>${['approved','rejected','expired','missing'].includes(r.state)?`<button type="button" class="secondary small" data-dismiss-review="${safe(r.id)}">Dismiss</button>`:''}</div>`).join('');
 }
 $('mySignupReviews').addEventListener('click',event=>{
   const b=event.target.closest('[data-dismiss-review]');if(!b)return;
@@ -1490,8 +1507,9 @@ $('mySignupReviews').addEventListener('click',event=>{
 });
 function acceptReviewIds(receipt,ids){
   if(!Array.isArray(ids)||!receipt.tokens||ids.length!==receipt.tokens.length)return false;
-  ids.forEach((id,i)=>{ownedPlayers[id]=receipt.tokens[i];});
-  if(!storeOwned(OWNED_PLAYERS_KEY,ownedPlayers))return false;
+  const isSub=receipt.kind==='sub';const owned=isSub?ownedSubs:ownedPlayers;
+  ids.forEach((id,i)=>{owned[id]=receipt.tokens[i];});
+  if(!storeOwned(isSub?OWNED_SUBS_KEY:OWNED_PLAYERS_KEY,owned))return false;
   receipt.state='approved';delete receipt.tokens;delete receipt.secret;return true;
 }
 async function refreshSignupReviews(){
@@ -1502,16 +1520,19 @@ async function refreshSignupReviews(){
       const results=await rpc('vb_signup_review_status_v128',{p_requests:receipts.map(r=>({id:r.id,secret:r.secret}))});
       for(const row of results||[]){
         const r=signupReviewReceipts[row.id];if(!r)continue;
-        if(row.state==='approved'){if(acceptReviewIds(r,row.ids))setFollow(r.teamId);}
+        if(row.state==='approved'){if(acceptReviewIds(r,row.ids)){if(r.kind!=='sub')setFollow(r.teamId);scheduleRefresh(0);}}
         else{r.state=row.state;if(['rejected','expired','missing'].includes(row.state)){delete r.tokens;delete r.secret;}}
       }
       storeOwned(REVIEW_STORAGE,signupReviewReceipts);renderReviewReceipts();renderMySignups();
     }
     if(admin){
-      const data=await rpc('vb_admin_signup_reviews_v128',{});if(!admin)return;
+      const [data,soft]=await Promise.all([rpc('vb_admin_signup_reviews_v128',{}),rpc('vb_admin_browser_approval_v130',{})]);if(!admin)return;
+      adminSoftSignups=new Map((soft?.signups||[]).map(r=>[`${r.kind}:${r.id}`,r]));
+      $('browserApprovalList').innerHTML=(soft?.restrictions||[]).map(r=>`<article class="v128-admin-card"><strong>Browser ${safe(r.browser)} · Approval required</strong><p class="hint">Associated with ${safe(r.source_name)}. Future requests require review.</p><button type="button" class="secondary small" data-action="removeSoftRestriction" data-id="${safe(r.key)}">Remove approval requirement</button></article>`).join('')||'<p class="hint">No approval-only browser restrictions.</p>';
+      renderAdmin();
       const rows=data?.pending||[];
       $('duplicateReviewCount').textContent=rows.length;
-      $('duplicateReviewList').innerHTML=rows.length?rows.map(r=>`<article class="v128-admin-card"><strong>${safe(r.names.join(', '))}</strong><div class="hint">${safe(r.team_name)} · ${r.names.length} player(s) · no spots reserved · browser ${safe(r.browser)}</div><div class="v128-match-list">${(r.conflicts||[]).map(m=>`<div>${safe(m.name)} ↔ ${safe(m.match)} (${safe(m.team)})</div>`).join('')}</div><div class="actions"><button class="primary small" data-action="approveSignupReview" data-id="${safe(r.id)}">Approve group</button><button class="danger small" data-action="rejectSignupReview" data-id="${safe(r.id)}">Reject</button><button class="secondary small" data-action="banSignupReview" data-id="${safe(r.id)}">Reject + ban browser</button></div></article>`).join(''):'<p class="hint">No pending duplicate requests.</p>';
+      $('duplicateReviewList').innerHTML=rows.length?rows.map(r=>`<article class="v128-admin-card"><strong>${safe(r.names.join(', '))}</strong><div class="hint">${safe(r.team_name)} · ${r.kind==='sub'?'Substitute':r.names.length+' player(s)'} · no spots reserved · browser ${safe(r.browser)}${r.restricted?' · APPROVAL REQUIRED':''}</div><div class="v128-match-list">${(r.conflicts||[]).map(m=>m.reason==='browser'?'<div class="v130-review-reason">Browser requires admin approval for every signup.</div>':`<div>${safe(m.name)} ↔ ${safe(m.match)} (${safe(m.team)})</div>`).join('')}</div><div class="actions"><button class="primary small" data-action="approveSignupReview" data-id="${safe(r.id)}">${r.kind==='sub'?'Approve sub':'Approve group'}</button><button class="danger small" data-action="rejectSignupReview" data-id="${safe(r.id)}">Reject</button><button class="secondary small" data-action="banSignupReview" data-id="${safe(r.id)}">Reject + ban browser</button><button class="secondary small v130-soft-button" data-action="${r.restricted?'removeSoftRequest':'softRequest'}" data-id="${safe(r.id)}">${r.restricted?'Remove Approval Requirement':'Require Browser Approval'}</button></div></article>`).join(''):'<p class="hint">No pending signup requests.</p>';
       $('duplicateReviewBans').innerHTML=(data?.blocks||[]).map(r=>`<div class="v128-admin-card">Browser ${safe(r.browser)} <button class="secondary small" data-action="unbanSignupReview" data-id="${safe(r.key)}">Unban</button></div>`).join('')||'<p class="hint">No review-related browser bans.</p>';
     }
   }catch(error){if(admin)$('duplicateReviewList').textContent='Review unavailable: '+publicSignupFailure(error);}
@@ -1542,7 +1563,10 @@ async function submitGroupSignup(confirmReview=false){
     const result=await rpc('vb_signup_group_v128',{p_team:selectedTeam,p_registrations:registrations,p_request_id:receipt.id,p_secret:receipt.secret,p_confirm_review:confirmReview});
     if(result?.state==='review_required'){
       delete signupReviewReceipts[receipt.id];storeOwned(REVIEW_STORAGE,signupReviewReceipts);
-      $('duplicateReviewMatches').innerHTML=(result.conflicts||[]).map(m=>`<div class="v128-match-list"><strong>${safe(m.name)}</strong> resembles ${safe(m.match)} · ${safe(m.team)}</div>`).join('');
+      const conflicts=result.conflicts||[];const restricted=conflicts.some(m=>m.reason==='browser');
+      $('reviewPromptTitle').textContent=restricted?'Admin approval required':'⚠ Possible duplicate signup';
+      $('reviewPromptText').textContent=restricted?'This browser requires admin approval for all registrations. Submit a request; no spots are reserved while waiting.':'If everyone is a different person, request admin approval. No team spots are reserved while waiting.';
+      $('duplicateReviewMatches').innerHTML=conflicts.filter(m=>m.reason!=='browser').map(m=>`<div class="v128-match-list"><strong>${safe(m.name)}</strong> resembles ${safe(m.match)} · ${safe(m.team)}</div>`).join('');
       $('duplicateReviewPrompt').classList.remove('hidden');$('duplicateReviewPrompt').scrollIntoView({block:'nearest'});$('requestDuplicateReview').focus();return;
     }
     if(result?.state==='pending'){
@@ -1576,9 +1600,10 @@ $('courtGrid').addEventListener('change',event => {
     $('subPlayerChoice')?.focus({preventScroll:true});
   }
 });
+let subSubmitting=false;
 $('courtGrid').addEventListener('submit',async event => {
   if (event.target.id !== 'subForm') return;
-  event.preventDefault();
+  event.preventDefault();if(subSubmitting)return;
   const submit=event.target.querySelector('button[type=submit]');
   const opening=openingTeamCount()<4;
   const joiningNew=(opening || subRestrictionsDisabled) && subDraft.playerId==='__new__';
@@ -1600,22 +1625,31 @@ $('courtGrid').addEventListener('submit',async event => {
       sourceId=original.id;
     }
   } catch(error){message('subStatus',error.message,true);return;}
-  submit.disabled=true;
+  submit.disabled=true;subSubmitting=true;let receipt;
   try {
     if (!storeOwned(OWNED_SUBS_KEY,ownedSubs)) throw new Error('Enable browser storage to register a removable sub spot.');
     if (registrationClosed) throw new Error('Substitute registration is closed for today.');
-    const id=await rpc('vb_join_sub_v128',{
-      sub_name:subName, sub_position:original?.preferred_position||'Flexible / Any',
-      source_player_id:sourceId,leave_token:token,device_token:getDeviceId()
-    });
-    if (!id) throw new Error('The server did not return a substitute signup ID.');
-    ownedSubs[id]=token;
-    const stored=storeOwned(OWNED_SUBS_KEY,ownedSubs);
+    const target=sortTeams(teams.filter(t=>t.status==='waiting'))[0];
+    if(!target||target.id!==subDraft.teamId)throw new Error('The first team changed. Choose the new first team.');
+    receipt={id:privateToken(),secret:privateToken(),teamId:target.id,teamName:target.name,names:[subName],tokens:[token],kind:'sub',state:'pending'};
+    signupReviewReceipts[receipt.id]=receipt;
+    if(!storeOwned(REVIEW_STORAGE,signupReviewReceipts))throw new Error('Enable browser storage to save the private substitute receipt.');
+    const result=await rpc('vb_join_sub_v130',{p_team:target.id,p_name:subName,p_position:original?.preferred_position||'Flexible / Any',p_source:sourceId,p_token:token,p_device:getDeviceId(),p_request_id:receipt.id,p_secret:receipt.secret});
+    if(result?.state==='pending'){
+      subDraft={open:false,playerId:'',teamId:null};renderPublic();renderReviewReceipts();
+      showSignupToast('pending','Substitute approval requested','Your browser requires admin approval. No substitute spot is reserved. Check My Signups for the decision.');return;
+    }
+    if(result?.state!=='approved'||!acceptReviewIds(receipt,result.ids))throw new Error('Check My Signups before trying again. Your private receipt can recover the registration.');
+    delete signupReviewReceipts[receipt.id];storeOwned(REVIEW_STORAGE,signupReviewReceipts);
+    const stored=true;
     subDraft={open:false,playerId:'',teamId:null};
     await load();
     message('queueStatus',stored ? `${subName} joined the first team as a sub!` : `${subName} was added, but this device could not save the Leave Sub Spot token. Ask an admin for help if needed.`,!stored);
-  } catch(error){message('subStatus',explain(error),true);}
-  finally{submit.disabled=false;}
+  } catch(error){
+    if(receipt&&error?.code&&!/^PGRST0/.test(error.code)){delete signupReviewReceipts[receipt.id];storeOwned(REVIEW_STORAGE,signupReviewReceipts);}
+    renderReviewReceipts();const detail=publicSignupFailure(error);if($('subStatus'))message('subStatus',detail,true);else message('queueStatus',detail,true);
+  }
+  finally{subSubmitting=false;submit.disabled=false;}
 });
 
 async function handleOwnLeave(event,source) {
@@ -2070,6 +2104,13 @@ $('adminSection').addEventListener('click',async event => {
   const {action,id} = target.dataset;
   const team = teamById(id), player = players.find(item => item.id===id), court = courtById(id);
 
+  if(['softBrowser','removeSoftBrowser','softRequest','removeSoftRequest','removeSoftRestriction'].includes(action)){
+    const enabled=action==='softBrowser'||action==='softRequest';
+    const kind=action==='removeSoftRestriction'?'restriction':action==='softRequest'||action==='removeSoftRequest'?'request':target.dataset.deviceKind;
+    if(!confirm(enabled?'Require admin approval for every future team or substitute signup from this browser? Existing signups remain unchanged. Shared phones are affected.':'Remove the approval-only restriction for this browser? Existing pending requests still need a decision.'))return;
+    await runAdmin(()=>rpc('vb_admin_set_browser_approval_v130',{p_kind:kind,p_id:id,p_enabled:enabled}),enabled?'Browser now requires admin approval.':'Browser approval requirement removed.');
+    void refreshSignupReviews();return;
+  }
   if(['approveSignupReview','rejectSignupReview','banSignupReview','unbanSignupReview'].includes(action)){
     if(action==='banSignupReview'&&!confirm('Reject this group and block new registrations from this browser? Shared phones may be affected. Existing signups will not be removed.'))return;
     const mode=({approveSignupReview:'approve',rejectSignupReview:'reject',banSignupReview:'ban',unbanSignupReview:'unban'})[action];
@@ -2203,6 +2244,8 @@ if (!configured) {
   await checkAdmin();
   await load();
   startRealtime();
+  // Only review work needs this short refresh; no roster polling change.
+  setInterval(()=>{if(!document.hidden&&((admin&&!$('adminSection').classList.contains('hidden'))||Object.values(signupReviewReceipts).some(r=>r.secret)))void refreshSignupReviews();},15000);
   // Reliable backup if a socket cannot connect, a message is missed or Realtime is disabled.
   setInterval(() => {
     if (document.hidden) return;

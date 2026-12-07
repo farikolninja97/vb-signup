@@ -1,23 +1,33 @@
-# Intermediate Court Queue — V1.29
+# Intermediate Court Queue — V1.30: Approval-only browsers
 
-## Changes
-- Group signup text fields have unique IDs and names, explicit text input mode, and disabled autocorrection.
-- Name cleanup happens after native keyboard input and composition; no cancellation of beforeinput events. Existing A–Z-only first-name and last-initial restrictions remain.
-- Improved mobile form layout and keyboard focus. Removed a redundant modal keyboard trap.
-- Different known last initials do not require duplicate approval, even for identical first names. Similar first names with the same initial may still require approval. Exact duplicate registrations remain blocked.
-- V1.28 ownership receipts, group capacity checks, and V1.27 substitute tracking are preserved.
-- Website and kiosk footer updated to V1.29.
+## What's new
+- In Admin Controls → Manage players, **Require Browser Approval** appears beside **Ban Browser Only** for linked player and substitute signups. The same option appears beside Reject + ban browser in the Signup approval queue.
+- Approval-only (soft ban) restricts the browser, not a name. Existing registrations stay intact. Every future regular or group registration from that browser requires admin review, even if the names have different last initials or are unique. Exact duplicates and other existing registration rules still apply.
+- Future substitute requests from restricted browsers also enter the approval queue. Pending requests do not reserve a spot or count toward attendance. Approving a substitute rechecks eligibility and the intended team; it will not silently send them to a different team if the queue moves.
+- Visitors see an approval-required message and can track requests in My Signups. Approved substitute requests save their own Leave Sub Spot ownership token. Approval does not remove the restriction.
+- Admins can approve/reject individual requests, hard-ban via the existing controls, or remove the approval-only restriction in the Approval-only browsers section. Restrictions persist across sessions; removing one does not automatically approve existing requests.
+- V1.29 group form, name restrictions and different-last-initial matching, and V1.27 retained sub highlighting remain in place. Homepage and kiosk show V1.30.
 
-## Installation
-1. Start from V1.28 with all prior Supabase migrations installed.
-2. Run supabase/v1.29_duplicate_last_initial.txt in Supabase SQL Editor and confirm success.
-3. Upload only the files in github-pages/ to the repository root. Keep config.js and other unchanged files.
-4. Reload both website and kiosk and verify V1.29.
-5. On a phone, add two or more players, enter their names and initials, tap between fields, remove a middle player, add another, and verify group registration or duplicate review works. Test paste and accent cleanup, and check capacity limits.
+## Installation (upgrade from V1.29)
+1. Back up Supabase. Ensure V1.28 and V1.29 migrations have been installed. Pause registrations during the update if a session is underway.
+2. Open `supabase/v1.30_browser_approval.txt`, copy the entire file into Supabase SQL Editor and run it. Confirm success before updating the website. This migration is transactional; it creates private tables and RPCs, not a new public roster.
+3. Upload the five changed files inside `github-pages/` to the root of the vb-signup GitHub repository. Keep your existing `config.js`, `kiosk.js`, `kiosk.css` and other unchanged files.
+4. Reload both website and kiosk; check the V1.30 footer. Resume the queue if paused.
+
+## Test with two browsers
+- As visitor A, register a unique name. In admin browser B, go to Manage players and choose Require Browser Approval next to A's signup. Confirm the current signup remains in place.
+- From A, register a new unique name (also test a different last initial and a group). Confirm the approval prompt; submit a request. Check that no roster or attendance spot was added before approval.
+- Approve one request and reject another in Signup approval queue. Check the visitor's My Signups and the public roster. Repeat with a substitute request if eligible. A called team or filled roster must not receive a stale substitute approval.
+- Remove the restriction under Approval-only browsers. Future valid, unique registrations should use the normal flow again. Existing pending requests still need review. Check that the existing hard ban and normal duplicate rules still work.
+
+## Compatibility and limitations
+- V1.28+ approved group receipts provide full browser-hash associations immediately; new V1.30 registrations record their associations on the server. Older signups or pre-V1.30 substitutes may require their original browser to refresh so the server can link their private ownership claim. If the button is disabled, ask that browser to refresh, then refresh admin requests. A pending request can be restricted directly without this step.
+- Browser identifiers are stored locally, not permanent physical-device identifiers. A person can evade browser restrictions by clearing storage, using incognito, or switching browsers/devices. Shared devices affect all users of that browser. This feature is not proof of identity.
+- Existing hard-ban checks remain in the prior registration RPCs. A legacy hard-ban may be detected when a pending request is approved rather than when it is first submitted; it must still pass the original registration checks before entering the roster.
+- The approval queue refreshes every 15 seconds while admin controls are open or the visitor has pending receipts, in addition to existing refreshes. No change to the main roster's existing polling cadence.
 
 ## Verification scope
-- Built directly from the supplied V1.28 repository ZIP (commit aec1b666d60462b1b86c0430d3cb8962ff52f729).
-- JavaScript syntax check passed.
-- Local Chromium tests passed at 320×640, 390×844, 768×1024 and 1280×800. Tested adding multiple players, typing first names and initials, removing and re-adding a row, sanitizing pasted names, distinct field IDs, and submission of the correct group names using a mock Supabase client.
-- The SQL migration contains transactional self-tests; it has not been run on the live database. The original reported typing failure was not independently reproduced, and live iPhone Safari and database tests remain necessary.
-- Existing pending requests are not automatically approved. No automatic GitHub pushes or database changes were made.
+- Base: the V1.29 changed-files package previously built from the supplied V1.28 repository ZIP.
+- JavaScript syntax check passed. Local Chromium tests passed at 320×640, 390×844, 768×1024 and 1280×800 for multi-player typing, row removal/addition, name cleanup and regular group submission.
+- Mock Supabase browser tests passed for the browser-restriction prompt, pending group and substitute receipts, storing approved substitute ownership, and adding/removing the restriction via the admin UI beside the existing hard-ban action.
+- The migration was reviewed against the V1.28/V1.29 RPC contracts, but has NOT been executed against a PostgreSQL/Supabase instance. Actual database privileges, legacy ownership claims, capacity/race behavior and hard-ban interactions need live testing. No GitHub push or live database modification was performed.
