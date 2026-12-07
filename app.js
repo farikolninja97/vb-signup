@@ -1125,9 +1125,9 @@ async function checkAdmin() {
   $('logoutBtn').classList.toggle('hidden',!session);
   $('adminToggle').textContent = admin ? '⚙ Admin' : '⚙ Admin';
   $('adminToggle').setAttribute('aria-label', admin ? 'Open Admin Controls' : 'Open Admin Login');
-  if (admin) {await loadBlockedPeople();await loadAdminDeviceData();renderAdmin();}
+  if (admin) {await loadBlockedPeople();await loadAdminDeviceData();renderAdmin();if (!$('adminSection').classList.contains('hidden')) void refreshWatchSettings();maybeOpenApprovalLink();}
   else {
-    blockedPeople=[];adminDeviceCodes.clear();adminSignupGroups.clear();adminDeviceBlocks=[];showAdminDeviceCodes=false;
+    clearWatchSecret();$('watchTokenList').replaceChildren();$('watchStatus').textContent='';$('watchDelivery').textContent='Load settings to check delivery.';blockedPeople=[];adminDeviceCodes.clear();adminSignupGroups.clear();adminDeviceBlocks=[];showAdminDeviceCodes=false;
     // Drop previous admin-only codes from the DOM after logout as well.
     $('adminPlayers').replaceChildren();
     $('blockedDeviceList').replaceChildren();
@@ -1958,7 +1958,7 @@ $('adminToggle').addEventListener('click',() => {
   $('adminSection').classList.toggle('hidden');
   if (!$('adminSection').classList.contains('hidden')) {
     $('adminSection').scrollIntoView({behavior:'smooth'});
-    if(admin) void loadWifiForAdmin();
+    if(admin) {void loadWifiForAdmin();void refreshWatchSettings();}
   }
 });
 $('loginForm').addEventListener('submit',async event => {
@@ -2282,6 +2282,49 @@ document.addEventListener('click',async event => {
   }
 });
 
+// V1.34: admin-only Watch preferences and one-time remote credentials.
+let watchBusy=false, watchTestTimer=null,watchEpoch=0;
+function clearWatchSecret(){watchEpoch++;$('watchSecret').value='';$('watchSecret').type='password';$('watchSecretBox').classList.add('hidden');$('watchShowSecret').textContent='Show key';if(watchTestTimer){clearInterval(watchTestTimer);watchTestTimer=null;}}
+$('watchEndpoint').value=SUPABASE_URL.replace(/\/$/,'')+'/functions/v1/vb-watch';
+function maybeOpenApprovalLink(){
+ if(!admin||!document.documentElement.classList.contains('rules-accepted')||new URL(location.href).searchParams.get('approvals')!=='1')return;
+ const url=new URL(location.href);url.searchParams.delete('approvals');history.replaceState(null,'',url);
+ openQuickDialog('approvalQueueBackdrop');void refreshSignupReviews();
+}
+function renderWatchState(state,applySettings=true){
+ if(!admin||!state||typeof state.enabled!=='boolean')return;
+ if(applySettings){$('watchEnabled').checked=state.enabled;$('watchReminders').checked=state.reminders;$('watchInterval').value=String(state.reminder_minutes);}
+ $('watchDelivery').textContent=(state.configured?'Worker secrets configured. ':'Worker setup incomplete; see INSTALL.md. ')+(state.last_result||'No delivery attempted.')+(state.last_attempt_at?' '+new Date(state.last_attempt_at).toLocaleString():'');
+ const host=$('watchTokenList');host.replaceChildren();
+ for(const token of state.tokens||[]){const row=document.createElement('div');row.className='v134-token';const info=document.createElement('div');const name=document.createElement('strong');name.textContent=token.label;const detail=document.createElement('p');detail.className='hint';detail.textContent='Expires '+new Date(token.expires_at).toLocaleDateString()+' · '+(token.last_used_at?'Last used '+new Date(token.last_used_at).toLocaleString():'Not used yet');info.append(name,detail);const b=document.createElement('button');b.type='button';b.className='danger small';b.textContent='Revoke';b.addEventListener('click',()=>{if(confirm('Revoke remote access for this device?'))void watchAction('vb_watch_admin_revoke_v134',{p_id:token.id},'Remote key revoked.');});row.append(info,b);host.append(row);}
+ if(!host.children.length)host.textContent='No active remote keys.';
+}
+async function refreshWatchSettings(applySettings=true){
+ if(!admin||watchBusy)return;const epoch=watchEpoch;
+ try{const result=await rpc('vb_watch_admin_state_v134',{});if(admin&&epoch===watchEpoch)renderWatchState(result,applySettings);}
+ catch(e){if(admin&&epoch===watchEpoch)message('watchStatus','Watch settings unavailable: '+explain(e),true);}
+}
+async function watchAction(name,args,success){
+ if(!admin||watchBusy)return;watchBusy=true;const epoch=watchEpoch;const buttons=['watchSave','watchTest','watchMint','watchRefresh'].map($);buttons.forEach(b=>b.disabled=true);
+ try{const data=await rpc(name,args);if(!admin||epoch!==watchEpoch)return;
+ if(name==='vb_watch_admin_mint_v134'){$('watchSecret').value=data.key;$('watchSecret').type='password';$('watchSecretBox').classList.remove('hidden');$('watchShowSecret').textContent='Show key';$('watchLabel').value='';const latest=await rpc('vb_watch_admin_state_v134',{});if(admin&&epoch===watchEpoch)renderWatchState(latest);}
+ else renderWatchState(data);
+ if(admin&&epoch===watchEpoch)message('watchStatus',success);
+ if(name==='vb_watch_admin_test_v134'){if(watchTestTimer)clearInterval(watchTestTimer);let tries=0;watchTestTimer=setInterval(()=>{if(!admin||++tries>12){clearInterval(watchTestTimer);watchTestTimer=null;return;}void refreshWatchSettings(false);},5000);}
+ }catch(e){if(admin&&epoch===watchEpoch)message('watchStatus',explain(e),true);}
+ finally{watchBusy=false;buttons.forEach(b=>b.disabled=false);}
+}
+$('watchSave').addEventListener('click',()=>void watchAction('vb_watch_admin_settings_v134',{p_enabled:$('watchEnabled').checked,p_reminders:$('watchReminders').checked,p_minutes:Number($('watchInterval').value)},'Settings saved.'));
+$('watchTest').addEventListener('click',()=>void watchAction('vb_watch_admin_test_v134',{},'Test queued. Check your Watch and delivery status.'));
+$('watchRefresh').addEventListener('click',()=>void refreshWatchSettings());
+$('watchMint').addEventListener('click',()=>{if(!admin)return;if($('watchSecret').value&&!confirm('Discard the displayed key and create another?'))return;const label=$('watchLabel').value.trim();if(!label){message('watchStatus','Enter a device label first.',true);return;}clearWatchSecret();void watchAction('vb_watch_admin_mint_v134',{p_label:label},'Remote key created. Copy it into Shortcuts now.');});
+$('watchDismissKey').addEventListener('click',clearWatchSecret);
+$('watchShowSecret').addEventListener('click',()=>{if(!admin)return;const f=$('watchSecret');f.type=f.type==='password'?'text':'password';$('watchShowSecret').textContent=f.type==='password'?'Show key':'Hide key';});
+async function copyWatchField(id){if(!admin)return;try{await navigator.clipboard.writeText($(id).value);message('watchStatus','Copied.');}catch{const f=$(id);f.type='text';f.focus();f.select();message('watchStatus','Select Copy from the highlighted text.');}}
+$('watchCopy').addEventListener('click',()=>void copyWatchField('watchSecret'));
+$('watchCopyEndpoint').addEventListener('click',()=>void copyWatchField('watchEndpoint'));
+// Opening a notification URL after the rules gate closes should open the review popup.
+new MutationObserver(()=>{if(typeof admin!=='undefined')maybeOpenApprovalLink();}).observe(document.documentElement,{attributes:true,attributeFilter:['class']});
 if (!configured) {
   $('setupAlert').classList.remove('hidden');
   $('setupAlert').textContent = 'Database not connected. Check config.js (use the base https://project.supabase.co URL and publishable key).';

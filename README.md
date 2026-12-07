@@ -1,3 +1,27 @@
+# Intermediate Court Queue — V1.34: Apple Watch & Pushover integration
+
+## What's new
+- Admin Controls → Apple Watch & Pushover: enable/disable alerts, set repeat intervals (1/2/5/10 minutes), send a test, see last delivery status, generate and revoke private device keys.
+- New pending approval requests wake an asynchronous Supabase Edge Function; a once-per-minute Cron fallback handles reminders and retries. Alerts contain request/player counts, not names. Reminders stop once there are no live pending requests (a message already in flight can still arrive). Default: notifications off until enabled, reminders on at 2 minutes. No registration depends on Pushover availability.
+- Apple Shortcuts remote API: status (last called team, up to 3 waiting teams, pending requests), Next Team, Previous Team, reject, approve all and approve a selected subset. Each write requires a separate confirmation, valid 2 minutes. Repeated confirmation of a completed action returns its stored outcome. Remote keys are random, hashed at rest, valid for 90 days, and revocable. Every request checks the original owner's admin membership. Secrets stay in Supabase, not Pages.
+- Partial approval preserves V1.33 behavior: selected members join atomically if eligible; unselected members are declined. Existing browser bans, pending duplicate protection and substitute behavior are preserved. Website/kiosk rotation and Watch rotation share a lock; the existing queue RPC remains the authority.
+- Pushover deep link opens the approval popup for a logged-in admin after the rules gate. Homepage and kiosk show V1.34.
+
+## Installation (from V1.33)
+1. Back up your database. Run `supabase/v1.34_watch_integration.txt`, then `supabase/02_configure_worker.txt` in the Supabase SQL Editor. Copy the generated worker secret privately to Edge Functions Secrets as `VB_WATCH_WORKER_KEY`; also set `PUSHOVER_USER_KEY` and `PUSHOVER_APP_TOKEN`.
+2. Deploy `supabase/functions/vb-watch/index.ts` as the `vb-watch` Edge Function. Disable the gateway JWT check **only for this function**, because it has its own worker and device-key authentication. For CLI users, merge the supplied config section rather than overwriting the entire configuration.
+3. Upload only the five files under `github-pages/` to the repository root. Keep existing config.js, kiosk.js and kiosk.css. Refresh Pages and kiosk.
+4. Follow the detailed `setup/INSTALL.md` and `setup/APPLE-SHORTCUTS.md` in the ZIP. Test notifications, enable alerts, create a device key, and manually create/test the Shortcuts on iPhone and Watch. No signed shortcut or native Watch app is included; Pushover is only the notification layer.
+
+## Validation and limits
+- Actual V1.34 JS syntax checked; seven viewport sizes passed signup layout/input/group tests, and mocked V1.33 cancellation/partial receipts/approval popup/PIN routing regressions passed.
+- Mock browser checks passed notification settings, queued test, key generation/show/clear and revocation. Edge Function passed strict TypeScript checks and mocked HTTP assertions for separate worker/device authentication, validation, four remote actions, test and normal delivery, and failure handling.
+- SQL source reviewed but not executed against PostgreSQL/Supabase; no live Pushover call or Apple Watch command tested. Test all deployment steps and the two-minute confirmation/replay/expiry/capacity/revocation cases before using at an event. Reminder timing is approximate; API acceptance is not Watch delivery. Legacy clients/direct RPCs are not fully covered by the new rotation lock. No native Watch-face count or Pushover custom action buttons. No GitHub push and no live database modifications.
+
+---
+
+## Previous release reference
+
 # Intermediate Court Queue — V1.33: Approval workflow and pending-name protection
 
 ## Changes
