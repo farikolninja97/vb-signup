@@ -813,3 +813,23 @@ html:not(.rules-accepted),html:not(.rules-accepted) body {overflow:hidden;}
 .signup-result-overlay[data-kind="pending"] .signup-result-illustration{display:none}
 .signup-result-overlay[data-kind="pending"] .signup-result-eyebrow{color:#ffe19c}
 @media(max-width:390px){.v128-name-row{grid-template-columns:20px minmax(0,1fr) 72px 32px;gap:5px;padding:7px}.v128-name-row:first-child{grid-template-columns:20px minmax(0,1fr) 72px}.v128-row-number{width:20px;height:20px}.v128-remove{width:32px}}
+
+/* V1.29: keep each input accessible, with no crowded first-name field. */
+#groupPlayerRows .v128-name-row{grid-template-columns:26px minmax(0,1fr) minmax(88px,110px) 40px;align-items:center;gap:10px;position:relative}
+#groupPlayerRows .v128-name-row:first-child{grid-template-columns:26px minmax(0,1fr) minmax(88px,110px)}
+#groupPlayerRows .v128-name-row label{margin:0;min-width:0;display:block}
+#groupPlayerRows input{min-height:44px;width:100%;pointer-events:auto;user-select:text;-webkit-user-select:text;touch-action:manipulation;font-size:16px!important}
+#groupPlayerRows .v128-remove{align-self:end;min-height:44px;width:40px}
+@media(max-width:520px){#groupPlayerRows .v128-name-row,#groupPlayerRows .v128-name-row:first-child{grid-template-columns:minmax(0,1fr) minmax(84px,100px);gap:8px;padding:10px}#groupPlayerRows .v128-row-number{grid-column:1/-1;justify-self:start}#groupPlayerRows .v128-first{width:100%}#groupPlayerRows .v128-remove{position:absolute;right:10px;top:7px;min-height:28px;width:30px;z-index:1}}
+@media(max-width:350px){#groupPlayerRows .v128-name-row,#groupPlayerRows .v128-name-row:first-child{grid-template-columns:1fr}#groupPlayerRows .v128-row-number{grid-column:1}#groupPlayerRows .v128-initial{max-width:120px}}
+
+/* Override legacy two-column signup form and descendant grid-placement rules. */
+#signupForm{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+#signupForm > *{min-width:0;grid-column:1/-1}
+#groupPlayerRows .v128-name-row,#groupPlayerRows .v128-name-row:first-child{grid-template-columns:minmax(0,1fr) minmax(82px,104px);grid-template-areas:"number remove" "first initial";gap:6px 10px;align-items:end}
+#groupPlayerRows .v128-row-number{grid-area:number;justify-self:start}
+#groupPlayerRows .v128-name-row label:first-of-type{grid-area:first}
+#groupPlayerRows .v128-name-row label:last-of-type{grid-area:initial}
+#groupPlayerRows .v128-name-row .v128-remove{grid-area:remove;position:static;justify-self:end;min-height:32px;width:36px;padding:0;align-self:center}
+#groupPlayerRows .v128-name-row label{margin:0;min-width:0}
+#groupPlayerRows .v128-name-row input{max-width:100%;min-width:0;min-height:44px}

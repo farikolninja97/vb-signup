@@ -1,36 +1,23 @@
-# Intermediate Court Queue — V1.24: Full-Screen Admin Maintenance Mode
+# Intermediate Court Queue — V1.29
 
-**Base:** V1.23, after all earlier migrations. This is a delta/update-only ZIP.
+## Changes
+- Group signup text fields have unique IDs and names, explicit text input mode, and disabled autocorrection.
+- Name cleanup happens after native keyboard input and composition; no cancellation of beforeinput events. Existing A–Z-only first-name and last-initial restrictions remain.
+- Improved mobile form layout and keyboard focus. Removed a redundant modal keyboard trap.
+- Different known last initials do not require duplicate approval, even for identical first names. Similar first names with the same initial may still require approval. Exact duplicate registrations remain blocked.
+- V1.28 ownership receipts, group capacity checks, and V1.27 substitute tracking are preserved.
+- Website and kiosk footer updated to V1.29.
 
-## What's new
-
-- Signed-in admins can **Pause Queue** or **Resume Queue** using the top-right shortcut or **Admin Controls → Queue maintenance**. The kiosk also has an admin-only Pause/Resume control.
-- Pausing immediately sets `queue_settings.maintenance_paused` in Supabase. Both pages show a **FULL-SCREEN RED** "ADMIN WORK IN PROGRESS" message on phones, tablets, and desktop screens, covering the roster and Next/Previous buttons.
-- The screen includes **Admin sign in / Manage queue**. Approved admins can temporarily dismiss the overlay *on their own device* to correct players, teams, court assignments, etc. A sticky red maintenance banner remains visible to admins. Visitors **cannot dismiss** the full-screen overlay. Resuming removes both overlay and admin banner for everyone after refresh.
-- While paused, database triggers prohibit **visitor** inserts/updates/deletes of players, substitutes, teams, courts, and completed History—even from outdated open browser tabs or PIN-protected queue functions. Direct public updates to queue settings are also blocked. Verified admins can still make corrections.
-- The pause does **not** reset the current queue, delete players, modify the four-digit PIN, or erase History. An accidental browser reload does **not** resume the session. Pause status is stored in Supabase.
-- Only the shared stylesheet is changed (`styles.css`). `kiosk.css` and `config.js` are unchanged.
-
-## Installation (IMPORTANT ORDER)
-
-1. **Back up your Supabase database.** Ensure V1.23 and its earlier migrations are installed.
-2. In **Supabase → SQL Editor**, execute the entire contents of `supabase/v1.24_maintenance_pause.txt` **before** updating the website. Installing the migration leaves the current queue **UNPAUSED** and does not change rosters, History, or PIN.
-3. Upload the **five changed files** in `github-pages/` to the **root** of your GitHub repository `farikolninja97/vb-signup`:
-   `app.js`, `index.html`, `styles.css`, `kiosk.js`, `kiosk.html`.
-4. **Preserve** your existing `config.js` and `kiosk.css`; neither is included in this ZIP.
-5. Refresh the homepage and kiosk (hard-refresh as needed) and confirm footer version **V1.24**.
-6. Log in as admin → click **Pause Queue**. Check the full-screen red message on another phone and the kiosk. Try signing up from a separate visitor device: it should fail while paused. Test admin sign-in using the overlay; then click **Resume Queue** as admin to restore visitor access.
-
-## Operational notes
-
-- **Paused is not End Day:** Pause freezes visitor modifications without permanently closing that day's registration. When resumed, the prior registration-closed state remains as it was.
-- Public pages listen for the existing real-time queue updates and have a **60-second refresh fallback**. Supabase blocks visitor writes as soon as the pause transaction commits even if their page has not refreshed yet.
-- Kiosk Admin sign-in remains through Supabase Auth; knowing the shared 4-digit **queue PIN alone cannot bypass** maintenance mode.
-- During a long maintenance pause, automated cleanup jobs that use non-admin credentials may be deferred until after resume.
-- Pause is enforced for visitor writes to queue/roster/court/history tables and queue settings. Admin login/settings unrelated to lineup data remain usable.
+## Installation
+1. Start from V1.28 with all prior Supabase migrations installed.
+2. Run supabase/v1.29_duplicate_last_initial.txt in Supabase SQL Editor and confirm success.
+3. Upload only the files in github-pages/ to the repository root. Keep config.js and other unchanged files.
+4. Reload both website and kiosk and verify V1.29.
+5. On a phone, add two or more players, enter their names and initials, tap between fields, remove a middle player, add another, and verify group registration or duplicate review works. Test paste and accent cleanup, and check capacity limits.
 
 ## Verification scope
-
-- JavaScript syntax checks on main and kiosk scripts, DOM control-ID/handler checks, and ZIP integrity checks.
-- Full-screen overlay CSS measured in isolated Chromium renders at **390×844, 844×390, and 1280×800** on both pages, including iPhone-sized portrait and landscape.
-- **Not run against your live Supabase database.** Execute the migration and check an actual guest-device signup, Next/Previous PIN restriction, admin bypass and Resume Day in a test environment before event use.
+- Built directly from the supplied V1.28 repository ZIP (commit aec1b666d60462b1b86c0430d3cb8962ff52f729).
+- JavaScript syntax check passed.
+- Local Chromium tests passed at 320×640, 390×844, 768×1024 and 1280×800. Tested adding multiple players, typing first names and initials, removing and re-adding a row, sanitizing pasted names, distinct field IDs, and submission of the correct group names using a mock Supabase client.
+- The SQL migration contains transactional self-tests; it has not been run on the live database. The original reported typing failure was not independently reproduced, and live iPhone Safari and database tests remain necessary.
+- Existing pending requests are not automatically approved. No automatic GitHub pushes or database changes were made.

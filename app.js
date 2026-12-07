@@ -1411,28 +1411,39 @@ $('courtGrid').addEventListener('click',event=>{
   const join=event.target.closest('button[data-join-team]');
   if (join) openSignupModal(join.dataset.joinTeam);
 });
+// V1.29: each added player has independent, explicitly labeled text fields.
+let groupFieldSequence=1;
 $('addMorePlayers').addEventListener('click',()=>{
   const n=$('groupPlayerRows').children.length;
-  if(n>=groupCapacity())return;
+  if(n>=Math.min(groupCapacity(),50)||groupSubmitting)return;
+  const i=++groupFieldSequence;
   const row=document.createElement('div');row.className='v128-name-row';
-  row.innerHTML='<span class="v128-row-number"></span><label>First name<input class="v128-first" maxlength="45" placeholder="First name" autocomplete="off" required></label><label>Last initial<input class="v128-initial" maxlength="1" placeholder="R" autocapitalize="characters" autocomplete="off" required></label><button class="secondary small v128-remove" type="button" aria-label="Remove player">✕</button>';
-  $('groupPlayerRows').append(row);clearReviewPrompt();syncGroupSignup();row.querySelector('input').focus();
+  row.innerHTML=`<span class="v128-row-number"></span><label for="groupFirst${i}">First name<input id="groupFirst${i}" name="groupFirst${i}" type="text" inputmode="text" class="v128-first" maxlength="45" placeholder="First name" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="words" required></label><label for="groupInitial${i}">Last initial<input id="groupInitial${i}" name="groupInitial${i}" type="text" inputmode="text" class="v128-initial" maxlength="1" placeholder="R" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="characters" required></label><button class="secondary small v128-remove" type="button" aria-label="Remove player">✕</button>`;
+  $('groupPlayerRows').append(row);clearReviewPrompt();syncGroupSignup();
+  row.querySelector('.v128-first').focus({preventScroll:true});
+  row.scrollIntoView({block:'nearest'});
 });
 $('groupPlayerRows').addEventListener('click',event=>{
   const b=event.target.closest('.v128-remove');if(!b)return;
   b.closest('.v128-name-row').remove();clearReviewPrompt();syncGroupSignup();
 });
-document.addEventListener('beforeinput',event=>{
-  if(event.target.matches?.('.v128-first,.v128-initial') && event.data && /[0-9]/.test(event.data) && !event.isComposing && event.cancelable)event.preventDefault();
-});
-document.addEventListener('input',event=>{
-  if(!event.target.matches?.('.v128-first,.v128-initial')||event.isComposing)return;
+// Sanitize after the native edit, never cancel keyboard or IME events.
+function cleanSignupInput(event){
   const input=event.target;
-  const cleaned=input.value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z]/g,'');
-  if(input.value!==cleaned)input.value=cleaned;
-  if(input.matches('.v128-initial'))input.value=input.value.toUpperCase().slice(0,1);
-  if(input.closest('#groupPlayerRows'))clearReviewPrompt();
-});
+  if(!input.matches?.('.v128-first,.v128-initial')||event.isComposing)return;
+  const raw=input.value;
+  const start=input.selectionStart;
+  const clean=value=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z]/g,'');
+  const initial=input.classList.contains('v128-initial');
+  const value=initial?clean(raw).toUpperCase().slice(0,1):clean(raw).slice(0,45);
+  if(raw!==value){
+    input.value=value;
+    if(start!==null){const caret=Math.min(value.length,clean(raw.slice(0,start)).length);try{input.setSelectionRange(caret,caret);}catch(_){}}
+  }
+  if(input.closest('#groupPlayerRows')&&!$('duplicateReviewPrompt').classList.contains('hidden'))clearReviewPrompt();
+}
+document.addEventListener('input',cleanSignupInput);
+document.addEventListener('compositionend',cleanSignupInput);
 $('teamChoice').addEventListener('change',()=>{clearReviewPrompt();syncGroupSignup();});
 $('cancelDuplicateReview').addEventListener('click',()=>{clearReviewPrompt();$('playerName').focus();});
 $('requestDuplicateReview').addEventListener('click',()=>void submitGroupSignup(true));
@@ -1441,16 +1452,7 @@ $('closeSignup').addEventListener('click',closeSignupModal);
 signupBackdrop.addEventListener('click',event=>{
   if (event.target===signupBackdrop) closeSignupModal();
 });
-document.addEventListener('keydown',event=>{
-  if (signupBackdrop.classList.contains('hidden') || !signupResultOverlay.classList.contains('hidden')) return;
-  if (event.key==='Escape') { event.preventDefault(); closeSignupModal(); return; }
-  if (event.key!=='Tab') return;
-  const focusable=[...signupBackdrop.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])')];
-  const first=focusable[0],last=focusable.at(-1);
-  if (!first) return;
-  if (event.shiftKey && document.activeElement===first) {event.preventDefault();last.focus();}
-  else if (!event.shiftKey && document.activeElement===last) {event.preventDefault();first.focus();}
-});
+// V1.29: rely on the shared visible-field modal keyboard handler.
 
 // V1.28: structured player names and private review receipts.
 const REVIEW_STORAGE='vb-private-review-v128';
