@@ -381,13 +381,14 @@ function message(id, text, error = false) {
 const PUBLIC_MAINTENANCE_MESSAGE='Admin Work in process. Contact admin for more information.';
 // V1.31: use the explicit browser-restriction reason, not name similarity.
 const BROWSER_APPROVAL_TITLE='Admin has restricted your signups';
-const BROWSER_APPROVAL_MESSAGE='An admin has blocked automatic registration from this browser for violating the rules. All new signups require admin approval. Talk to an admin to get this restriction removed.';
+const BROWSER_APPROVAL_MESSAGE='An admin has blocked automatic registration from this browser for violating the rules. All new team signups require admin approval (substitute signups are exempt). Talk to an admin to get this restriction removed.';
 const BROWSER_APPROVAL_PENDING=BROWSER_APPROVAL_MESSAGE+' Your request has been submitted. No spot is reserved until approved. Check My Signups for the decision.';
 function publicSignupFailure(error) {
   const detail=String(error?.message || '').trim();
   const code=String(error?.code || '');
   if (maintenancePaused || /admin work in progress|admin work in process|queue (?:is )?paused|maintenance.paused|maintenance mode/i.test(detail))
     return PUBLIC_MAINTENANCE_MESSAGE;
+  if (/already has a pending approval request/i.test(detail)) return 'That name already has a pending approval request. Check My Signups on the original browser or talk to an admin.';
   if (code==='23505' || /already registered|already exists|duplicate player name|duplicate.*name|name.*already taken/i.test(detail))
     return 'That name is already registered. Check the team list or use the correct name.';
   if (/not enough (?:spots|room)|team (?:is )?full|team.*capacity|spots? (?:left|available)|maximum team size|roster.*full/i.test(detail))
@@ -1117,6 +1118,8 @@ async function checkAdmin() {
     else admin = !!result.data;
   }
   $('loginPanel').classList.toggle('hidden',admin);
+  $('openApprovalQueue').classList.toggle('hidden',!admin);
+  if(!admin){if(activeQuickDialog===$('approvalQueueBackdrop'))closeQuickDialog();$('openApprovalQueue').classList.remove('has-pending');$('approvalTopCount').textContent='0';$('approvalQueueStatus').textContent='';reviewSelection.clear();}
   syncMaintenanceUI();
   $('adminPanel').classList.toggle('hidden',!admin);
   $('logoutBtn').classList.toggle('hidden',!session);
@@ -1413,7 +1416,10 @@ $('openMySignups').addEventListener('click',()=>openQuickDialog('mySignupsBackdr
 $('openTeamAlerts').addEventListener('click',()=>openQuickDialog('teamAlertsBackdrop'));
 $('closeMySignups').addEventListener('click',closeQuickDialog);
 $('closeTeamAlerts').addEventListener('click',closeQuickDialog);
-for (const id of ['mySignupsBackdrop','teamAlertsBackdrop']) {
+$('openApprovalQueue').addEventListener('click',()=>{if(admin){openQuickDialog('approvalQueueBackdrop');void refreshSignupReviews();}});
+$('closeApprovalQueue').addEventListener('click',closeQuickDialog);
+$('approvalNotice').addEventListener('click',()=>{openQuickDialog('mySignupsBackdrop');$('approvalNotice').classList.add('hidden');void refreshSignupReviews();});
+for (const id of ['mySignupsBackdrop','teamAlertsBackdrop','approvalQueueBackdrop']) {
   $(id).addEventListener('click',event=>{if(event.target===$(id))closeQuickDialog();});
 }
 document.addEventListener('keydown',event=>{
@@ -1480,6 +1486,7 @@ const REVIEW_STORAGE='vb-private-review-v128';
 let signupReviewReceipts={};
 try{signupReviewReceipts=JSON.parse(localStorage.getItem(REVIEW_STORAGE)||'{}')||{};}catch(_){}
 let reviewRefreshBusy=false,groupSubmitting=false;
+const reviewSelection=new Map();let approvalRows=[];
 function groupCapacity(){const t=teamById($('teamChoice').value);return t?Math.max(0,maxTeamSize-teamCount(t)):maxTeamSize;}
 function syncGroupSignup(){
   const host=$('groupPlayerRows');if(!host)return;
@@ -1503,19 +1510,50 @@ function resetGroupSignup(){
 }
 function renderReviewReceipts(){
   const host=$('mySignupReviews');if(!host)return;
-  host.innerHTML=Object.values(signupReviewReceipts).map(r=>`<div class="v128-review-receipt"><strong>${safe((r.names||[]).join(', '))}${r.kind==='sub'?' · SUB':''}</strong><div class="hint">${safe(r.teamName)} · ${safe(({approved:'Approved — check your team',rejected:'Not approved',expired:'Request expired',missing:'Request not found — ask an admin before retrying'})[r.state]||'Awaiting admin approval — no spot reserved')}</div>${['approved','rejected','expired','missing'].includes(r.state)?`<button type="button" class="secondary small" data-dismiss-review="${safe(r.id)}">Dismiss</button>`:''}</div>`).join('');
+  const labels={approved:'Approved — check your team',partial:'Partially approved',rejected:'Not approved',expired:'Request expired',cancelled:'Cancelled',missing:'Request not found — ask an admin before retrying'};
+  host.innerHTML=Object.values(signupReviewReceipts).map(r=>`<div class="v128-review-receipt"><strong>${safe((r.names||[]).join(', '))}${r.kind==='sub'?' · SUB':''}</strong><div class="hint">${safe(r.teamName)} · ${safe(labels[r.state]||'Awaiting admin approval — no spot reserved')}</div>${r.state==='partial'?`<p>Approved: ${safe(r.approvedNames.join(', '))}<br>Not approved: ${safe(r.declinedNames.join(', '))}</p>`:''}${r.secret&&r.state==='pending'?`<button type="button" class="secondary small" data-cancel-review="${safe(r.id)}">Cancel request</button>`:''}${['approved','partial','rejected','expired','missing','cancelled'].includes(r.state)?`<button type="button" class="secondary small" data-dismiss-review="${safe(r.id)}">Dismiss</button>`:''}</div>`).join('');
 }
-$('mySignupReviews').addEventListener('click',event=>{
+$('mySignupReviews').addEventListener('click',async event=>{
+  const c=event.target.closest('[data-cancel-review]');
+  if(c){const r=signupReviewReceipts[c.dataset.cancelReview];if(!r?.secret||!confirm('Cancel this pending request? You can submit another signup.'))return;
+    c.disabled=true;try{const result=await rpc('vb_cancel_signup_review_v133',{p_id:r.id,p_secret:r.secret});if(result.state==='cancelled'||result.state==='expired'||result.state==='rejected'){r.state=result.state;delete r.tokens;delete r.secret;storeOwned(REVIEW_STORAGE,signupReviewReceipts);renderReviewReceipts();}else{await refreshSignupReviews();}}catch(e){alert(publicSignupFailure(e));}finally{c.disabled=false;}return;}
   const b=event.target.closest('[data-dismiss-review]');if(!b)return;
   delete signupReviewReceipts[b.dataset.dismissReview];storeOwned(REVIEW_STORAGE,signupReviewReceipts);renderReviewReceipts();
 });
-function acceptReviewIds(receipt,ids){
-  if(!Array.isArray(ids)||!receipt.tokens||ids.length!==receipt.tokens.length)return false;
+function acceptReviewIds(receipt,ids,indices=null){
+  if(!Array.isArray(ids)||!receipt.tokens)return false;
+  const selected=Array.isArray(indices)?indices:receipt.tokens.map((_,i)=>i);
+  if(ids.length!==selected.length||!ids.length||new Set(selected).size!==selected.length||selected.some(i=>!Number.isInteger(i)||i<0||i>=receipt.tokens.length))return false;
   const isSub=receipt.kind==='sub';const owned=isSub?ownedSubs:ownedPlayers;
-  ids.forEach((id,i)=>{owned[id]=receipt.tokens[i];});
+  ids.forEach((id,i)=>{owned[id]=receipt.tokens[selected[i]];});
   if(!storeOwned(isSub?OWNED_SUBS_KEY:OWNED_PLAYERS_KEY,owned))return false;
-  receipt.state='approved';delete receipt.tokens;delete receipt.secret;return true;
+  receipt.state=selected.length===receipt.tokens.length?'approved':'partial';
+  if(receipt.state==='partial'){receipt.approvedNames=selected.map(i=>receipt.names[i]);receipt.declinedNames=receipt.names.filter((_,i)=>!selected.includes(i));}
+  delete receipt.tokens;delete receipt.secret;return true;
 }
+function notifyReviewDecision(r){
+  const msg=r.state==='partial'?`Partially approved: ${r.approvedNames.join(', ')}. Not approved: ${r.declinedNames.join(', ')}.`:`${(r.names||[]).join(', ')}: ${r.state==='approved'?'Signup approved':r.state==='rejected'?'Signup not approved':'Request expired'}.`;
+  $('approvalNotice').textContent=msg+' Tap to view My Signups.';$('approvalNotice').classList.remove('hidden');
+  if(notificationsEnabled&&'Notification' in window&&Notification.permission==='granted'){try{new Notification('Volleyball signup update',{body:msg});}catch(_){}}
+}
+function updateApprovalSelection(card){
+ const row=approvalRows.find(r=>r.id===card.dataset.reviewId);if(!row)return;
+ const selected=[...card.querySelectorAll('[data-review-index]:checked')].map(c=>Number(c.dataset.reviewIndex));reviewSelection.set(row.id,selected);
+ const free=row.team_status==='waiting'?Math.max(0,Number(row.capacity)-Number(row.occupied)):0;
+ const b=card.querySelector('[data-action="approveSignupReview"]');b.disabled=!selected.length||selected.length>free;b.textContent=`Approve ${selected.length} of ${row.names.length}`;
+ card.querySelector('.v133-selection-hint').textContent=selected.length>free?'Not enough open spots for the selected players.':selected.length<row.names.length?'Unselected players will be declined.':'All selected players will join if still eligible.';
+}
+function renderApprovalQueue(rows){
+ approvalRows=rows;const ids=new Set(rows.map(r=>r.id));for(const id of reviewSelection.keys())if(!ids.has(id))reviewSelection.delete(id);
+ $('duplicateReviewCount').textContent=rows.length;$('approvalTopCount').textContent=rows.length;$('openApprovalQueue').classList.toggle('has-pending',rows.length>0);
+ $('openApprovalQueue').setAttribute('aria-label',`Signup approvals, ${rows.length} pending`);
+ const host=$('duplicateReviewList');const focused=document.activeElement;const focusId=focused?.dataset?.reviewIndex;const focusRow=focused?.closest('[data-review-id]')?.dataset.reviewId;
+ host.innerHTML=rows.length?rows.map(r=>{const free=r.team_status==='waiting'?Math.max(0,Number(r.capacity)-Number(r.occupied)):0;const chosen=reviewSelection.get(r.id)??r.names.map((_,i)=>i);
+ return `<article class="v128-admin-card" data-review-id="${safe(r.id)}"><strong>${safe(r.names.join(', '))}</strong><div class="hint">${safe(r.team_name)} · browser ${safe(r.browser)}${r.restricted?' · APPROVAL REQUIRED':''}</div><div class="v133-capacity ${free===0?'is-full':''}">${r.team_status==='waiting'?`${safe(r.occupied)}/${safe(r.capacity)} occupied · ${free} open spot${free===1?'':'s'}`:'Team no longer available'} · no spots reserved</div><div class="v128-match-list">${(r.conflicts||[]).map(m=>m.reason==='browser'?'<div class="v130-review-reason">Browser requires admin approval for team signups.</div>':`<div>${safe(m.name)} ↔ ${safe(m.match)} (${safe(m.team)})</div>`).join('')}</div><div class="v133-players">${r.names.map((name,i)=>`<label><input type="checkbox" data-review-index="${i}" ${chosen.includes(i)?'checked':''}> ${safe(name)}</label>`).join('')}</div><p class="hint v133-selection-hint"></p><div class="actions"><button class="primary small" data-action="approveSignupReview" data-id="${safe(r.id)}">Approve selected</button><button class="danger small" data-action="rejectSignupReview" data-id="${safe(r.id)}">Reject all</button><button class="secondary small" data-action="banSignupReview" data-id="${safe(r.id)}">Reject + ban browser</button><button class="secondary small v130-soft-button" data-action="${r.restricted?'removeSoftRequest':'softRequest'}" data-id="${safe(r.id)}">${r.restricted?'Remove Approval Requirement':'Require Browser Approval'}</button></div></article>`;}).join(''):'<p class="hint">No pending signup requests.</p>';
+ host.querySelectorAll('[data-review-id]').forEach(updateApprovalSelection);
+ if(focusRow&&focusId!==undefined){[...host.querySelectorAll('[data-review-id]')].find(c=>c.dataset.reviewId===focusRow)?.querySelector(`[data-review-index="${focusId}"]`)?.focus({preventScroll:true});}
+}
+$('duplicateReviewList').addEventListener('change',e=>{if(e.target.matches('[data-review-index]'))updateApprovalSelection(e.target.closest('[data-review-id]'));});
 async function refreshSignupReviews(){
   if(!db||reviewRefreshBusy||document.hidden)return;reviewRefreshBusy=true;
   try{
@@ -1524,8 +1562,8 @@ async function refreshSignupReviews(){
       const results=await rpc('vb_signup_review_status_v128',{p_requests:receipts.map(r=>({id:r.id,secret:r.secret}))});
       for(const row of results||[]){
         const r=signupReviewReceipts[row.id];if(!r)continue;
-        if(row.state==='approved'){if(acceptReviewIds(r,row.ids)){if(r.kind!=='sub')setFollow(r.teamId);scheduleRefresh(0);}}
-        else{r.state=row.state;if(['rejected','expired','missing'].includes(row.state)){delete r.tokens;delete r.secret;}}
+        if(row.state==='approved'){if(acceptReviewIds(r,row.ids,row.approved_indices)){if(r.kind!=='sub')setFollow(r.teamId);scheduleRefresh(0);notifyReviewDecision(r);}}
+        else{const previous=r.state;r.state=row.state;if(['rejected','expired','missing','cancelled'].includes(row.state)){delete r.tokens;delete r.secret;if(previous!==row.state&&['rejected','expired'].includes(row.state))notifyReviewDecision(r);}}
       }
       storeOwned(REVIEW_STORAGE,signupReviewReceipts);renderReviewReceipts();renderMySignups();
     }
@@ -1534,12 +1572,11 @@ async function refreshSignupReviews(){
       adminSoftSignups=new Map((soft?.signups||[]).map(r=>[`${r.kind}:${r.id}`,r]));
       $('browserApprovalList').innerHTML=(soft?.restrictions||[]).map(r=>`<article class="v128-admin-card"><strong>Browser ${safe(r.browser)} · Approval required</strong><p class="hint">Associated with ${safe(r.source_name)}. Future requests require review.</p><button type="button" class="secondary small" data-action="removeSoftRestriction" data-id="${safe(r.key)}">Remove approval requirement</button></article>`).join('')||'<p class="hint">No approval-only browser restrictions.</p>';
       renderAdmin();
-      const rows=data?.pending||[];
-      $('duplicateReviewCount').textContent=rows.length;
-      $('duplicateReviewList').innerHTML=rows.length?rows.map(r=>`<article class="v128-admin-card"><strong>${safe(r.names.join(', '))}</strong><div class="hint">${safe(r.team_name)} · ${r.kind==='sub'?'Substitute':r.names.length+' player(s)'} · no spots reserved · browser ${safe(r.browser)}${r.restricted?' · APPROVAL REQUIRED':''}</div><div class="v128-match-list">${(r.conflicts||[]).map(m=>m.reason==='browser'?'<div class="v130-review-reason">Browser requires admin approval for every signup.</div>':`<div>${safe(m.name)} ↔ ${safe(m.match)} (${safe(m.team)})</div>`).join('')}</div><div class="actions"><button class="primary small" data-action="approveSignupReview" data-id="${safe(r.id)}">${r.kind==='sub'?'Approve sub':'Approve group'}</button><button class="danger small" data-action="rejectSignupReview" data-id="${safe(r.id)}">Reject</button><button class="secondary small" data-action="banSignupReview" data-id="${safe(r.id)}">Reject + ban browser</button><button class="secondary small v130-soft-button" data-action="${r.restricted?'removeSoftRequest':'softRequest'}" data-id="${safe(r.id)}">${r.restricted?'Remove Approval Requirement':'Require Browser Approval'}</button></div></article>`).join(''):'<p class="hint">No pending signup requests.</p>';
+      renderApprovalQueue(data?.pending||[]);
+      if($('approvalQueueStatus').textContent.startsWith('Review unavailable:'))$('approvalQueueStatus').textContent='';
       $('duplicateReviewBans').innerHTML=(data?.blocks||[]).map(r=>`<div class="v128-admin-card">Browser ${safe(r.browser)} <button class="secondary small" data-action="unbanSignupReview" data-id="${safe(r.key)}">Unban</button></div>`).join('')||'<p class="hint">No review-related browser bans.</p>';
     }
-  }catch(error){if(admin)$('duplicateReviewList').textContent='Review unavailable: '+publicSignupFailure(error);}
+  }catch(error){if(admin){$('approvalQueueStatus').textContent='Review unavailable: '+publicSignupFailure(error);}}
   finally{reviewRefreshBusy=false;}
 }
 renderReviewReceipts();
@@ -1748,7 +1785,7 @@ async function rotateQueue(action,pin=null){
   $('courtGrid').querySelectorAll('button[data-action]').forEach(button=>{button.disabled=true;});
   message('queueStatus',action==='advance'?'Advancing team…':'Restoring previous team…');
   try {
-    const result=await rpc('rotate_queue_with_pin',{direction:action==='advance'?'next':'previous',pin:pin});
+    const result=await rpc('vb_rotate_queue_v133',{p_direction:action==='advance'?'next':'previous',p_pin:admin?null:pin});
     if (!result?.ok) throw new Error(result?.message||'Unable to rotate the queue.');
     message('queueStatus',action==='advance'?'Team saved in History. Next team is now first in line.':'Previous team and its original players restored.');
     await load();
@@ -2105,24 +2142,26 @@ $('adminSection').addEventListener('change', event => {
   const select = event.target.closest('[data-team-court]');
   if (select) pendingDestinations.set(select.dataset.teamCourt,select.value);
 });
-$('adminSection').addEventListener('click',async event => {
+document.addEventListener('click',async event => {
   const target = event.target.closest('button[data-action]');
-  if (!target || !admin || saving) return;
+  if (!target || !admin || saving || !target.closest('#adminSection,#approvalQueueBackdrop')) return;
   const {action,id} = target.dataset;
   const team = teamById(id), player = players.find(item => item.id===id), court = courtById(id);
 
   if(['softBrowser','removeSoftBrowser','softRequest','removeSoftRequest','removeSoftRestriction'].includes(action)){
     const enabled=action==='softBrowser'||action==='softRequest';
     const kind=action==='removeSoftRestriction'?'restriction':action==='softRequest'||action==='removeSoftRequest'?'request':target.dataset.deviceKind;
-    if(!confirm(enabled?'Require admin approval for every future team or substitute signup from this browser? Existing signups remain unchanged. Shared phones are affected.':'Remove the approval-only restriction for this browser? Existing pending requests still need a decision.'))return;
+    if(!confirm(enabled?'Require admin approval for every future team signup from this browser? Substitute signups are exempt. Existing signups remain unchanged. Shared phones are affected.':'Remove the approval-only restriction for this browser? Existing pending requests still need a decision.'))return;
     await runAdmin(()=>rpc('vb_admin_set_browser_approval_v130',{p_kind:kind,p_id:id,p_enabled:enabled}),enabled?'Browser now requires admin approval.':'Browser approval requirement removed.');
     void refreshSignupReviews();return;
   }
   if(['approveSignupReview','rejectSignupReview','banSignupReview','unbanSignupReview'].includes(action)){
     if(action==='banSignupReview'&&!confirm('Reject this group and block new registrations from this browser? Shared phones may be affected. Existing signups will not be removed.'))return;
     const mode=({approveSignupReview:'approve',rejectSignupReview:'reject',banSignupReview:'ban',unbanSignupReview:'unban'})[action];
-    await runAdmin(()=>rpc('vb_admin_decide_signup_v128',{p_id:id,p_action:mode}),mode==='approve'?'Group approved.':mode==='unban'?'Browser unblocked.':'Request rejected.');
-    void refreshSignupReviews();return;
+    const indices=reviewSelection.get(id)||[];const row=approvalRows.find(r=>r.id===id);
+    if(mode==='approve'&&row&&indices.length<row.names.length&&!confirm('Approve selected players and decline the unselected players?'))return;
+    target.disabled=true;const ok=await runAdmin(()=>mode==='approve'?rpc('vb_admin_approve_selected_v133',{p_id:id,p_indices:indices}):rpc('vb_admin_decide_signup_v128',{p_id:id,p_action:mode}),mode==='approve'?'Selected players approved.':mode==='unban'?'Browser unblocked.':'Request rejected.');
+    $('approvalQueueStatus').textContent=$('adminStatus').textContent;target.disabled=false;void refreshSignupReviews();return;
   }
   if (action==='deviceOnlyBan') {
     const kind=target.dataset.deviceKind;
@@ -2252,7 +2291,7 @@ if (!configured) {
   await load();
   startRealtime();
   // Only review work needs this short refresh; no roster polling change.
-  setInterval(()=>{if(!document.hidden&&((admin&&!$('adminSection').classList.contains('hidden'))||Object.values(signupReviewReceipts).some(r=>r.secret)))void refreshSignupReviews();},15000);
+  setInterval(()=>{if(!document.hidden&&(admin||Object.values(signupReviewReceipts).some(r=>r.secret)))void refreshSignupReviews();},15000);
   // Reliable backup if a socket cannot connect, a message is missed or Realtime is disabled.
   setInterval(() => {
     if (document.hidden) return;

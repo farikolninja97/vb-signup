@@ -314,7 +314,7 @@ async function runKioskRotation(which,code){
   showActions();
   status(which==='advance'?'Moving to the next team…':'Restoring previous team…');
   try {
-    const {data,error}=await db.rpc('rotate_queue_with_pin',{direction:which==='advance'?'next':'previous',pin:code});
+    const {data,error}=await db.rpc('vb_rotate_queue_v133',{p_direction:which==='advance'?'next':'previous',p_pin:kioskAdmin?null:code});
     if(error)throw error;
     if(!data?.ok)throw new Error(data?.message||'The court-control PIN was rejected.');
     await load();

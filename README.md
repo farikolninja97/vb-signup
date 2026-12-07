@@ -1,3 +1,28 @@
+# Intermediate Court Queue — V1.33: Approval workflow and pending-name protection
+
+## Changes
+- An admin-only **Approvals** button in the main header displays the pending count and pulses while requests await review (static highlight for reduced-motion users). Opens a dedicated popup with requests, reasons, live team occupancy and browser restriction actions. Refreshes during normal live updates and every 15 seconds while the page is visible.
+- Select individual members of a group and approve only those selected. Unselected names are declined and released; they may request again. Selected players must still fit their originally requested waiting team; no partial roster write if server validation fails. Full teams or teams already called cannot be approved; cancel/reject and submit for another team. Moving requests to other teams is not included.
+- Pending regular-team names are included in duplicate detection across browsers. Exact normalized matches are blocked, similar names with the same last initial trigger approval, different last initials follow V1.29 rules. Pending names do not reserve team capacity. Cancelled, rejected, expired and unselected names are released. Existing pending duplicates created before this migration are not automatically removed; the first valid approval wins, and later active duplicates are blocked.
+- Expired requests are cleaned before new requests and admin review. Requests older than 24 hours or from old sessions no longer count toward the pending limit. A requester can cancel their own pending request in My Signups using the private receipt. Cancellation cannot remove already approved signups.
+- Approval, partial approval, rejection and expiration show an in-page notification, with browser notifications where permitted/supported. This is not push delivery while the website is closed; decisions appear on reopening. The original receipt maps approved members to their own leave tokens.
+- Substitute signups no longer require soft-ban approval. Existing hard bans, ownership, capacity, queue eligibility, and name checks still apply. An unregistered substitute cannot claim an exact pending regular-team name. Existing pending substitute requests expire during migration; players must retry under the new rules.
+- Both homepage and kiosk route rotation through an authenticated server check. Signed-in authorized admins pass no PIN to the legacy rotation function, even if the UI supplied a wrong PIN; public users continue to use the existing PIN checking/rate-limit path. Does not reset existing counters or grant non-admin bypass.
+- V1.32 name alignment and all preceding ordinary signup behavior remain.
+
+## Install from V1.32
+1. Back up your Supabase database. Ensure V1.28, V1.29 and V1.30 SQL migrations were applied. Pause queue during the update.
+2. Run the entire `supabase/v1.33_approval_workflow.txt` in Supabase SQL Editor. Confirm success before deploying the website.
+3. Upload the six files in `github-pages/` to the repository root. Do not overwrite `config.js`, `kiosk.css` or other unchanged files. Hard-refresh the homepage and kiosk and check V1.33 in both footers.
+4. Resume queue. Test with two separate browsers: create pending Alex R, try Alex R and Alek R on the second phone, and check Alex S can register normally. Cancel the pending request and retry. Test a restricted group, partial approval and capacity changes. Test a restricted eligible substitute and both admin/public rotation paths. Check live approval count and receipt status.
+
+## Verification and limitations
+- JavaScript syntax passed for app and kiosk. Local Chromium passed seven viewport sizes for name alignment, name cleanup, typing and group signup with mock data. Mocked workflow checks passed for cancellation, partial receipt/token mapping, notification, admin popup/count/capacity/selection, and admin-null/public-PIN request routing. SQL is source-reviewed only, not executed on your Supabase database; live concurrency, eligibility and the legacy PIN counter behavior still need testing. Existing browser restrictions are not permanent hardware identities. Pending-name protection can temporarily prevent two real people with the same displayed name from registering; an admin can resolve the request. No GitHub push or live database modification was performed.
+
+---
+
+## Previous release reference
+
 # Intermediate Court Queue — V1.32: Signup field alignment fix
 
 ## Changes
