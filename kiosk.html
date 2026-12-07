@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#101827">
   <meta name="description" content="Fullscreen-ready Intermediate Court Queue kiosk showing the first team, the next two teams and their players, and 4-digit PIN-controlled Next and Previous buttons.">
   <title>Intermediate Court Queue · Kiosk</title>
-  <link rel="stylesheet" href="styles.css?v=V1.31">
-  <link rel="stylesheet" href="kiosk.css?v=V1.31">
+  <link rel="stylesheet" href="styles.css?v=V1.32">
+  <link rel="stylesheet" href="kiosk.css?v=V1.32">
   <!-- V1.30: Highlight existing SUB labels without modifying kiosk.js or kiosk.css. -->
   <style>
     .kiosk-person:has(.kiosk-sub){background:#fff0ad!important;border:2px solid #c28c08!important;color:#4b3302!important}
@@ -85,8 +85,8 @@
       </section>
     </div>
     <div id="kioskMaintenanceOverlay" class="maintenance-screen hidden" role="dialog" aria-modal="true" aria-labelledby="kioskMaintenanceTitle" aria-describedby="kioskMaintenanceDescription" tabindex="-1"><div class="maintenance-screen-inner"><div class="maintenance-warning-icon" aria-hidden="true">⛔</div><div class="maintenance-stripe">ADMIN WORK IN PROGRESS</div><h1 id="kioskMaintenanceTitle">ADMIN WORK<br>IN PROGRESS</h1><p id="kioskMaintenanceDescription">Queue is temporarily paused. No signups, substitutes, leaves or queue changes can be made.</p><div class="maintenance-stripe">PLEASE WAIT FOR AN ADMIN</div><button type="button" id="kioskMaintenanceAdminAccess" class="maintenance-access">🔒 Admin sign in / Manage queue</button></div></div>
-    <footer class="kiosk-footer"><span id="kioskUpdated">Waiting for latest queue</span><span id="kioskPositionMode" aria-live="polite">Checking position visibility…</span><span>Current Version: <strong>V1.31</strong></span></footer>
+    <footer class="kiosk-footer"><span id="kioskUpdated">Waiting for latest queue</span><span id="kioskPositionMode" aria-live="polite">Checking position visibility…</span><span>Current Version: <strong>V1.32</strong></span></footer>
   </div>
-  <script type="module" src="kiosk.js?v=V1.31"></script>
+  <script type="module" src="kiosk.js?v=V1.32"></script>
 </body>
 </html>

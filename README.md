@@ -1,3 +1,21 @@
+# Intermediate Court Queue — V1.32: Signup field alignment fix
+
+## Changes
+- First name and last initial now share an explicit grid row on desktop and mobile, including added players. The player number and remove button occupy their own row.
+- Fixes the CSS-wide keyword collision in `grid-area: initial`, which reset the last-initial field placement instead of assigning it to the intended area. Consolidates earlier conflicting mobile layout overrides and keeps the name fields touch-friendly.
+- Updates homepage and kiosk version/cache references to V1.32. No registration, approval, duplicate, or database logic changes. The previously discussed approval-workflow improvements are not part of this layout-only release.
+
+## Install from V1.31
+1. No new Supabase SQL is required. Keep previously installed migrations.
+2. Upload the four files inside `github-pages/` to the repository root: `index.html`, `kiosk.html`, `styles.css`, `README.md`. Keep `app.js`, `config.js` and all other files unchanged.
+3. Hard-refresh the website and kiosk after deployment. Confirm both footers show V1.32.
+
+## Verify
+- Open Sign up to play on a phone and desktop. First name should be on the left and Last initial on the right at the same height.
+- Add several players, type in both inputs, remove an added player, then submit a valid group. Existing duplicate/approval behavior remains unchanged.
+- Local Chromium geometry checks and mocked group signup regression tests were run; live iPhone Safari and Supabase were not tested. No GitHub push was made.
+
+## Previous release reference
 # Intermediate Court Queue — V1.31: Clear browser restriction message
 
 ## Changes
