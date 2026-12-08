@@ -1,5 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { queueTiming, waitLabel, timingSummary, openSpotsLabel } from './queue-timing.js?v=V1.36';
 
 // Kiosk displays public rosters; Next requires approved Supabase admin login.
 const $ = id => document.getElementById(id);
@@ -42,6 +43,13 @@ let previousTeam = null;
 let registrationClosed = false;
 let sessionStartedAt = null;
 let rotationRevision = null;
+let timingHistory=null,timingReadAt=0;
+function kioskTiming(){return queueTiming(timingHistory,sessionStartedAt,Date.now(),{paused:kioskMaintenancePaused,fresh:timingReadAt>0&&Date.now()-timingReadAt<120000&&navigator.onLine});}
+function refreshKioskTiming(){
+  const model=kioskTiming();
+  $('kioskTimingSummary').textContent=timingSummary(model);
+  document.querySelectorAll('[data-v136-wait]').forEach(el=>{el.textContent=waitLabel(model,Number(el.dataset.v136Wait));});
+}
 let maxSize = 6;
 let themeName = 'default';
 // Fail closed: do not reveal preferred positions until settings explicitly permit them.
@@ -82,7 +90,7 @@ function kioskSubBadge(person,cssClass) {
   const label=kioskSubLabel(person);
   return label ? `<span class="${cssClass}" title="Player may still be on court">${escapeHtml(label)}</span>` : '';
 }
-function renderFollowingTeams() {
+function renderFollowingTeams(timing=kioskTiming()) {
   const upcoming = waiting.slice(1, 3);
   const list = $('kioskFollowingTeams');
   if (!upcoming.length) {
@@ -93,8 +101,9 @@ function renderFollowingTeams() {
     const players = team.members.length
       ? `<ul class="kiosk-next-players">${team.members.map(person => `<li class="${kioskSubLabel(person)?'kiosk-public-sub':''}" title="${escapeHtml(person.name)}"><span>${escapeHtml(person.name)}</span>${kioskSubBadge(person,'kiosk-next-sub')}</li>`).join('')}</ul>`
       : '<div class="kiosk-next-empty-roster">No players signed up yet</div>';
-    return `<section class="kiosk-next-team" role="region" tabindex="0" aria-label="${escapeHtml(team.name)} player list, scroll to see all names">
+    return `<section class="kiosk-next-team${team.members.length<maxSize?' v136-incomplete':''}" role="region" tabindex="0" aria-label="${escapeHtml(team.name)} player list, scroll to see all names">
       <div class="kiosk-next-team-heading"><strong>${escapeHtml(team.name)}</strong><span>${team.members.length}/${maxSize}</span></div>
+      <div class="v136-team-info"><span class="v136-wait" data-v136-wait="${index+2}">${escapeHtml(waitLabel(timing,index+2))}</span>${team.members.length<maxSize?`<span class="v136-open">${escapeHtml(openSpotsLabel(team.members.length,maxSize))}</span>`:''}</div>
       ${players}
     </section>`;
   }).join('');
@@ -113,7 +122,13 @@ function draw() {
   renderPreviousTeam();
   $('kioskMembersTitle').textContent = showPlayerPositions ? 'PLAYERS & PREFERRED POSITIONS' : 'PLAYERS';
   const first = waiting[0];
-  renderFollowingTeams();
+  const timing=kioskTiming();
+  $('kioskTimingSummary').textContent=timingSummary(timing);
+  renderFollowingTeams(timing);
+  $('kioskFirstTiming').hidden=!first;
+  $('kioskFirstOpen').textContent=first?openSpotsLabel(first.members.length,maxSize):'';
+  $('kioskPlayerCount').classList.toggle('v136-incomplete',Boolean(first&&first.members.length<maxSize));
+  refreshKioskTiming();
   if (!first) {
     lastAnnouncedQueueId=null;
     $('kioskTeamName').textContent = 'No teams waiting';
@@ -153,10 +168,13 @@ async function load() {
       db.from('team_subs').select('id,team_id,name,preferred_position,source_player_id,created_at').order('created_at'),
       db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,maintenance_paused,vb_rotation_revision_v135').eq('id',true).maybeSingle(),
       db.from('completed_teams').select('id,team_name,roster,completed_at').order('completed_at',{ascending:false}).order('id',{ascending:false}).limit(1),
-      db.from('vb_last_sub_assignment').select('source_player_id,team_name,session_started_at')
+      db.from('vb_last_sub_assignment').select('source_player_id,team_name,session_started_at'),
+      db.from('completed_teams').select('id,completed_at').gte('completed_at',new Date(Date.now()-30*86400000).toISOString()).order('completed_at',{ascending:false}).order('id',{ascending:false}).limit(1000)
     ]);
     for (const result of results.slice(0,5)) if (result.error) throw result.error;
-    const [teamRows, playerRows, subRows, settings, history, retained] = results;
+    const [teamRows, playerRows, subRows, settings, history, retained, timingRows] = results;
+    timingHistory=timingRows.error?null:timingRows.data;
+    timingReadAt=timingRows.error?0:Date.now();
     const sessionStart=settings.data?.session_started_at || null;
     const teamNames=new Map((teamRows.data||[]).map(team=>[String(team.id),team.name]));
     const activeTargets=new Map();
@@ -205,6 +223,7 @@ async function load() {
     $('kioskUpdated').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
     if (!busy) status('');
   } catch(error) {
+    timingReadAt=0;
     // Never keep previously visible positions displayed if settings cannot be verified.
     showPlayerPositions = false;
     document.documentElement.dataset.positions = 'hidden';
@@ -518,6 +537,7 @@ if (!db) {
   await checkKioskAdmin();
   await load();
   subscribe();
+  setInterval(()=>{if(!document.hidden)refreshKioskTiming();},15000);
   setInterval(()=>{
     if (document.hidden) return;
     scheduleLoad(0);

@@ -1,3 +1,23 @@
+# Intermediate Court Queue — V1.36
+
+## Two-court Smart Queue (requested scope)
+- Two physical courts share the existing FIFO queue; Next sends the first waiting team to whichever court is available. No court choice, assignment, timer, score entry, readiness confirmation, early notification, or extra admin action is introduced. The existing database court configuration and rotation rules are untouched.
+- Homepage and kiosk show approximate waits, current-session teams called, and an estimated per-court game cycle. The existing `completed_teams.completed_at` timestamps represent team calls, not actual game-end times. Both screens use the same two-court estimator. The first two teams are modeled as opening slots; subsequent call timing estimates court availability. The model does not identify the actual court or assume strict alternation. It uses a 15-minute initial estimate until three plausible two-call spans are available, then the median of up to nine recent spans (4–45 minutes). Paired calls seconds apart are not interpreted as seconds-long games. Estimates are suppressed during pause, stale data and extended inactivity. A long gap between the last two calls also suppresses forecasts until another call. A local 15-second refresh updates text only; existing realtime and 60-second backup are preserved.
+- The actual number of teams called is shown; the estimated game cycle is not a measured duration or a count of completed games. No court-specific game duration, score or occupancy is knowable from the available data. Queue history corrections via Previous are reflected on refresh to the extent the existing database removes/replaces the call record. Live undo behavior should be checked after installation.
+- Incomplete waiting teams show open spots, counting players and subs exactly as the existing queue does. The next-team green border remains; other incomplete teams have an amber accent. Kiosk shows the same open-spot indicators. Queue ordering, priority, registration, approval and Pushover are unchanged.
+
+## Upgrade from V1.35
+1. Upload every file in `github-pages/` to the repository root, including the new `queue-timing.js`. Do not overwrite `config.js` or `kiosk.css`. No new Supabase SQL or Edge Function changes.
+2. Refresh homepage and kiosk; both should display V1.36. Existing Apple Watch shortcuts require no modification.
+3. Test with two quick opening calls, followed by calls at staggered times from website/kiosk/Watch; check that estimates and team counts update. Use Previous and verify the corrected history/count, then Next again. Verify amber open spots with players/subs and that paused status suppresses estimates. Verify after a new session the count resets and the starting estimate returns. Check actual mobile/kiosk layout.
+
+## Validation
+Shared model unit tests and JavaScript syntax checks executed locally; live Supabase, physical courts, browser layout and Apple Watch were not tested in this environment. No repository push or live changes performed. The build uses the prior V1.35 release files, not a fresh remote checkout.
+
+---
+
+## Previous release reference
+
 # Intermediate Court Queue — V1.35
 
 ## Changes (requested items 4, 5 and 6 only)

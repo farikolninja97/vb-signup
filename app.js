@@ -1,5 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { queueTiming, waitLabel, timingSummary, openSpotsLabel } from './queue-timing.js?v=V1.36';
 
 const $ = id => document.getElementById(id);
 const safe = value => String(value ?? '').replace(/[&<>"']/g, c => ({
@@ -19,6 +20,13 @@ let registrationClosed = false;
 let subRestrictionsDisabled = false;
 let sessionStartedAt = null;
 let rotationRevision = null;
+let timingReadAt=0;
+function publicTiming(){return queueTiming(completed,sessionStartedAt,Date.now(),{paused:maintenancePaused,fresh:timingReadAt>0&&Date.now()-timingReadAt<120000&&navigator.onLine});}
+function refreshPublicTiming(){
+  const model=publicTiming();
+  const summary=$('v136TimingSummary');if(summary)summary.textContent=timingSummary(model);
+  document.querySelectorAll('[data-v136-wait]').forEach(el=>{el.textContent=waitLabel(model,Number(el.dataset.v136Wait));});
+}
 let blockedPeople = [];
 // These are pseudonymous browser-registration hash prefixes, NOT hardware IDs.
 // Never fetched or displayed in the public queue. The local toggle starts OFF.
@@ -592,15 +600,16 @@ function liveTeamManagement(team) {
   </section>`;
 }
 
-function teamCard(team,isNext=false,place=1) {
+function teamCard(team,isNext=false,place=1,timing=publicTiming()) {
   const items = roster(team);
   const standIns = teamSubs(team);
   const count = items.length+standIns.length;
-  return `<div class="team-row ${isNext?'next':''}">
+  return `<div class="team-row ${isNext?'next':''}${count<maxTeamSize?' v136-incomplete':''}">
     <div class="queue-rank" aria-label="Queue position ${place}">${isNext?'★':place}</div>
     <div class="queue-team-details">
       <div class="team-name">${safe(team.name)} <span class="team-capacity">${count}/${maxTeamSize} players</span></div>
       ${isNext?'<div class="next-callout">FIRST IN LINE · NEXT AVAILABLE COURT</div>':''}
+      <div class="v136-team-info"><span class="v136-wait" data-v136-wait="${place}">${safe(waitLabel(timing,place))}</span>${count<maxTeamSize?`<span class="v136-open">${safe(openSpotsLabel(count,maxTeamSize))}</span>`:''}</div>
       ${count<maxTeamSize && !registrationClosed ? `<button type="button" class="secondary small join-team-button" data-join-team="${safe(team.id)}" aria-label="Join ${safe(team.name)} with ${maxTeamSize-count} open spots">＋ Join Team · ${maxTeamSize-count} ${maxTeamSize-count===1?'spot':'spots'} open</button>` : `<span class="team-full-badge">${registrationClosed?'Registration closed':'Team full'}</span>`}
       <div class="queue-roster">${count ? [
         ...items.map(player=>publicRosterChip(player,lineupPlayerHtml)),
@@ -646,12 +655,14 @@ function renderPublic() {
   const waiting = sortTeams(teams.filter(team => team.status === 'waiting'));
   checkFollowAlert(waiting);
   const courtNames = sortCourts(courts).map(court => safe(court.name)).join(' · ');
+  const timing=publicTiming();
   const followingTeams = waiting.slice(1);
   const shownFollowingTeams = showAllFollowingTeams ? followingTeams : followingTeams.slice(0,3);
   const hiddenFollowingCount = Math.max(0, followingTeams.length - 3);
   $('courtGrid').innerHTML = `<article class="court-card single-queue">
     <div class="court-top"><h3>🏐 Live team lineup</h3><span class="tag">${waiting.length} teams in line</span></div>
     <div class="hint">Next available court: ${courtNames || 'No courts configured'}</div>
+    <div class="v136-timing"><strong id="v136TimingSummary">${safe(timingSummary(timing))}</strong><span>Approximate waits, based on team calls across both courts. No court assignments; actual game endings are not recorded.</span></div>
     ${maintenancePaused ? '<div class="day-closed-banner" role="status">⛔ ADMIN WORK IN PROGRESS — visitor changes paused</div>' : registrationClosed ? '<div class="day-closed-banner" role="status">🔒 Registration is closed for today. See you next session!</div>' : ''}
     <div class="public-court-actions top-queue-actions" role="group" aria-label="Queue controls">
       ${button('↶ Previous Team','undo','queue','secondary',publicRotating || maintenancePaused)}
@@ -659,9 +670,9 @@ function renderPublic() {
     </div>
     ${!admin ? '<p class="hint queue-admin-hint">Next and Previous: enter the shared 4-digit court PIN. Admins can use both without a PIN.</p>' : ''}
     <div class="subtitle">UP NEXT</div>
-    ${waiting.length ? teamCard(waiting[0],true,1) : '<div class="empty">No teams waiting</div>'}
+    ${waiting.length ? teamCard(waiting[0],true,1,timing) : '<div class="empty">No teams waiting</div>'}
     ${followingTeams.length ? `<div class="following-heading"><div class="subtitle">Teams following in queue</div><span class="hint">${followingTeams.length} waiting behind first</span></div>
-      <div id="followingTeamsList">${shownFollowingTeams.map((team,index)=>teamCard(team,false,index+2)).join('')}</div>
+      <div id="followingTeamsList">${shownFollowingTeams.map((team,index)=>teamCard(team,false,index+2,timing)).join('')}</div>
       ${hiddenFollowingCount ? `<button type="button" class="secondary queue-expand-button" data-queue-toggle="true" aria-controls="followingTeamsList" aria-expanded="${showAllFollowingTeams}">${showAllFollowingTeams ? 'Show Less ↑' : `Show More ↓ (${hiddenFollowingCount} more ${hiddenFollowingCount===1?'team':'teams'})`}</button>` : ''}` : ''}
   </article>`;
 
@@ -1085,6 +1096,7 @@ async function load(forceAdminRender=false) {
     savedSiteTheme = results[4].data.site_theme || 'default';
     if (!themePreviewPending) applyTheme(savedSiteTheme);
     completed = results[5].data;
+    timingReadAt=Date.now();
     // An unapplied migration must not prevent the existing queue from loading.
     if(results[6].error) console.warn('Retained sub assignments unavailable:',results[6].error.message);
     lastSubAssignments = subAssignmentMap(results[6].data,sessionStartedAt);
@@ -1098,6 +1110,7 @@ async function load(forceAdminRender=false) {
     void refreshSignupReviews();
     $('refreshBadge').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
   } catch (error) {
+    timingReadAt=0;refreshPublicTiming();
     $('refreshBadge').textContent = 'Refresh failed: ' + explain(error);
   } finally {
     loading = false;
@@ -2357,6 +2370,7 @@ if (!configured) {
   await checkAdmin();
   await load();
   startRealtime();
+  setInterval(()=>{if(!document.hidden)refreshPublicTiming();},15000);
   // Only review work needs this short refresh; no roster polling change.
   setInterval(()=>{if(!document.hidden&&(admin||Object.values(signupReviewReceipts).some(r=>r.secret)))void refreshSignupReviews();},15000);
   // Reliable backup if a socket cannot connect, a message is missed or Realtime is disabled.

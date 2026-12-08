@@ -848,3 +848,20 @@ html:not(.rules-accepted),html:not(.rules-accepted) body {overflow:hidden;}
 
 /* V1.35 — private notification health summary */
 .v135-watch-health{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:7px 12px;border:1px solid var(--border);border-radius:10px;padding:12px;margin:8px 0;background:var(--panel);font-size:14px;overflow-wrap:anywhere}.v135-watch-health:empty{display:none}.v135-watch-health dt{font-weight:600}.v135-watch-health dd{margin:0}.v135-watch-health dd,.v135-watch-health dt{min-width:0}@media(max-width:480px){.v135-watch-health{grid-template-columns:1fr;gap:4px}.v135-watch-health dd{margin-bottom:8px}}
+
+/* V1.36: shared-court queue estimates and open spots; keep the green next-team border. */
+.v136-timing{display:grid;gap:4px;padding:10px 12px;margin:8px 0 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel2);font-size:.85rem;color:var(--text)}
+.v136-timing span{font-size:.78rem;color:var(--muted)}
+.v136-team-info{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:5px 0}
+.v136-wait,.v136-open{display:inline-block;border-radius:6px;padding:3px 7px;font-size:.78rem;font-weight:800;line-height:1.25}
+.v136-wait{border:1px solid var(--border);color:var(--text);background:var(--panel)}
+.v136-open{background:#49330e;color:#ffe2a2;border:1px solid #bd8c3c}
+.v136-open:empty{display:none}
+.single-queue .team-row.v136-incomplete:not(.next){border-inline-start:4px solid #d4a04a}
+.kiosk-next-team.v136-incomplete,.kiosk-count.v136-incomplete{border-color:#d4a04a}
+.v136-kiosk-timing{display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;margin:0 0 8px;font-size:clamp(.75rem,1.1vw,1rem);color:var(--muted)}
+.v136-kiosk-timing small{font-size:.8em}
+.v136-kiosk-timing .v136-team-info{margin:0}
+.kiosk-next-team .v136-team-info{gap:4px;margin:2px 0 5px}
+.kiosk-next-team .v136-wait,.kiosk-next-team .v136-open{font-size:clamp(.64rem,.8vw,.8rem);padding:2px 5px}
+.v136-team-info[hidden]{display:none!important}
