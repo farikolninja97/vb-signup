@@ -865,3 +865,59 @@ html:not(.rules-accepted),html:not(.rules-accepted) body {overflow:hidden;}
 .kiosk-next-team .v136-team-info{gap:4px;margin:2px 0 5px}
 .kiosk-next-team .v136-wait,.kiosk-next-team .v136-open{font-size:clamp(.64rem,.8vw,.8rem);padding:2px 5px}
 .v136-team-info[hidden]{display:none!important}
+
+/* V1.37: dedicated compact restriction view, preserving form state for Edit names. */
+#signupModalBackdrop.v137-restriction-view{padding:8px;padding-top:max(8px,env(safe-area-inset-top));padding-bottom:max(8px,env(safe-area-inset-bottom));padding-left:max(8px,env(safe-area-inset-left));padding-right:max(8px,env(safe-area-inset-right));}
+#signupModalBackdrop.v137-restriction-view .signup-modal{width:min(100%,600px);max-height:100%;overflow-y:auto;overflow-x:hidden;}
+#signupModalBackdrop.v137-restriction-view .signup-section{padding:8px;}
+#signupModalBackdrop.v137-restriction-view .panel-heading{gap:6px;margin:0 0 6px;flex-wrap:nowrap;}
+#signupModalBackdrop.v137-restriction-view .panel-heading::before{display:none;}
+#signupModalBackdrop.v137-restriction-view .panel-heading h2{font-size:1rem;}
+#signupModalBackdrop.v137-restriction-view #closeSignup{min-height:44px;padding:5px 10px;}
+#signupModalBackdrop.v137-restriction-view #signupForm > :not(#duplicateReviewPrompt),#signupModalBackdrop.v137-restriction-view .signup-section > .hint{display:none!important;}
+#duplicateReviewPrompt[data-reason="browser"]{margin:0;padding:12px;font-size:15px;line-height:1.3;}
+#duplicateReviewPrompt[data-reason="browser"] #reviewPromptTitle{display:block;color:#991b1b;font-size:1rem;line-height:1.2;}
+#duplicateReviewPrompt[data-reason="browser"] p{margin:6px 0;}
+#browserRestrictionRules ul{padding-inline-start:19px;margin:3px 0 5px;}
+#browserRestrictionRules li{margin:1px 0;}
+#browserRestrictionRules .v137-admin-required{border-top:1px solid #e4a0a0;padding-top:6px;}
+#browserRestrictionRules .v137-exempt{font-size:.86em;}
+#duplicateReviewPrompt[data-reason="browser"] .actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:6px;margin-top:7px;}
+#duplicateReviewPrompt[data-reason="browser"] .actions button{min-height:44px;font-size:.9rem;padding:6px;}
+#duplicateReviewPrompt[data-reason="browser"] #requestDuplicateReview{background:#991b1b!important;color:white!important;border:1px solid #801c29;}
+#duplicateReviewPrompt[data-reason="browser"] #cancelDuplicateReview{background:#fff!important;color:#801c29!important;border:1px solid #bd4154;}
+.v137-conflict-details{font-size:.86em;color:#801c29;}
+.v137-conflict-details summary{cursor:pointer;padding:3px 0;}
+@media(max-width:360px){#duplicateReviewPrompt[data-reason="browser"]{font-size:14px;padding:8px;}}
+@media(max-height:480px) and (min-width:520px){
+ #signupModalBackdrop.v137-restriction-view .signup-modal{width:min(100%,730px);}
+ #duplicateReviewPrompt[data-reason="browser"]{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);column-gap:14px;font-size:14px;padding:8px;}
+ #duplicateReviewPrompt[data-reason="browser"] #reviewPromptTitle,#duplicateReviewPrompt[data-reason="browser"] .actions{grid-column:1/-1;}
+ #duplicateReviewPrompt[data-reason="browser"] #reviewPromptText{grid-column:1;grid-row:2;}
+ #duplicateReviewPrompt[data-reason="browser"] #browserRestrictionRules{grid-column:2;grid-row:2/4;}
+ #duplicateReviewPrompt[data-reason="browser"] #duplicateReviewMatches{grid-column:1;grid-row:3;}
+}
+
+#duplicateReviewPrompt[data-reason="browser"] .actions button{grid-column:auto!important;width:100%;}
+@media(max-width:360px){#duplicateReviewPrompt[data-reason="browser"] p{margin:4px 0;}#browserRestrictionRules li{margin:0;}#browserRestrictionRules ul{padding-inline-start:16px;}#signupModalBackdrop.v137-restriction-view .signup-section{padding:5px;}#duplicateReviewPrompt[data-reason="browser"]{line-height:1.23;}}
+
+@media(max-height:480px) and (min-width:520px){
+ #signupModalBackdrop.v137-restriction-view .signup-section{padding:5px;}
+ #duplicateReviewPrompt[data-reason="browser"]{grid-template-columns:minmax(0,1fr) minmax(0,1fr);line-height:1.2;}
+ #duplicateReviewPrompt[data-reason="browser"] #browserRestrictionRules{display:contents;}
+ #duplicateReviewPrompt[data-reason="browser"] .v137-rule-list{grid-column:2;grid-row:2/5;align-self:start;}
+ #duplicateReviewPrompt[data-reason="browser"] .v137-approval-note{grid-column:1;grid-row:3;}
+ #duplicateReviewPrompt[data-reason="browser"] #duplicateReviewMatches{grid-column:1;grid-row:4;}
+ #duplicateReviewPrompt[data-reason="browser"] .actions{grid-row:5;}
+ #duplicateReviewPrompt[data-reason="browser"] p{margin:4px 0;}
+ #browserRestrictionRules li{margin:0;}
+ #browserRestrictionRules .v137-admin-required{padding-top:4px;}
+}
+@media(max-height:350px) and (min-width:520px){
+ #signupModalBackdrop.v137-restriction-view .panel-heading{margin-bottom:2px;}
+ #signupModalBackdrop.v137-restriction-view .signup-section{padding:3px;}
+ #duplicateReviewPrompt[data-reason="browser"]{font-size:13px;line-height:1.15;padding:5px;}
+ #duplicateReviewPrompt[data-reason="browser"] p{margin:3px 0;}
+ #duplicateReviewPrompt[data-reason="browser"] .actions{margin-top:3px;}
+ #browserRestrictionRules ul{margin:2px 0;}
+}

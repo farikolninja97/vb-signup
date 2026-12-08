@@ -389,9 +389,9 @@ function message(id, text, error = false) {
 // as a permissions problem.
 const PUBLIC_MAINTENANCE_MESSAGE='Admin Work in process. Contact admin for more information.';
 // V1.31: use the explicit browser-restriction reason, not name similarity.
-const BROWSER_APPROVAL_TITLE='Admin has restricted your signups';
-const BROWSER_APPROVAL_MESSAGE='An admin has blocked automatic registration from this browser for violating the rules. All new team signups require admin approval (substitute signups are exempt). Talk to an admin to get this restriction removed.';
-const BROWSER_APPROVAL_PENDING=BROWSER_APPROVAL_MESSAGE+' Your request has been submitted. No spot is reserved until approved. Check My Signups for the decision.';
+const BROWSER_APPROVAL_TITLE='⛔ AUTOMATED SYSTEM — REGISTRATION RESTRICTED';
+const BROWSER_APPROVAL_MESSAGE='The signup enforcement system has restricted registration from this device.';
+const BROWSER_APPROVAL_PENDING='Your request has been submitted for admin approval. The restriction remains in effect; speak with an admin to request removal. No spot is reserved until approved. Check My Signups for the decision.';
 function publicSignupFailure(error) {
   const detail=String(error?.message || '').trim();
   const code=String(error?.code || '');
@@ -1308,6 +1308,7 @@ function openSignupModal(selectedTeam = '') {
 }
 function closeSignupModal() {
   signupBackdrop.classList.add('hidden');
+  clearReviewPrompt();
   if (signupResultOverlay.classList.contains('hidden')) {document.body.classList.remove('signup-modal-open');setPageInert(false);}
   (signupPreviousFocus?.isConnected ? signupPreviousFocus : $('openSignup')).focus({preventScroll:true});
 }
@@ -1513,7 +1514,7 @@ function syncGroupSignup(){
   $('signupSubmit').textContent=n===1?'Sign up player':'Sign up '+n+' players';
   $('signupSubmit').disabled=groupSubmitting||!db;
 }
-function clearReviewPrompt(){const prompt=$('duplicateReviewPrompt');prompt.classList.add('hidden');delete prompt.dataset.reason;$('duplicateReviewMatches').replaceChildren();}
+function clearReviewPrompt(){signupBackdrop.classList.remove('v137-restriction-view');const prompt=$('duplicateReviewPrompt');prompt.classList.add('hidden');delete prompt.dataset.reason;$('browserRestrictionRules').classList.add('hidden');$('duplicateReviewMatches').replaceChildren();}
 function realPlayerName(first,initial){
   first=String(first||'').trim().normalize('NFC');initial=String(initial||'').trim().normalize('NFC').toUpperCase();
   if(!/^[A-Za-z]+$/.test(first)||first.length>45||!/^[A-Z]$/.test(initial))
@@ -1624,10 +1625,16 @@ async function submitGroupSignup(confirmReview=false){
       const conflicts=result.conflicts||[];const restricted=conflicts.some(m=>m.reason==='browser');
       const duplicates=conflicts.filter(m=>m.reason!=='browser');
       $('duplicateReviewPrompt').dataset.reason=restricted?'browser':'duplicate';
+      $('browserRestrictionRules').classList.toggle('hidden',!restricted);
       $('reviewPromptTitle').textContent=restricted?BROWSER_APPROVAL_TITLE:'⚠ Possible duplicate signup';
-      $('reviewPromptText').textContent=restricted?BROWSER_APPROVAL_MESSAGE+' Request approval below. No team spots are reserved while waiting.':'If everyone is a different person, request admin approval. No team spots are reserved while waiting.';
-      $('duplicateReviewMatches').innerHTML=(restricted&&duplicates.length?'<p class="v131-duplicate-heading"><strong>⚠ Possible duplicate signup</strong></p>':'')+duplicates.map(m=>`<div class="v128-match-list"><strong>${safe(m.name)}</strong> resembles ${safe(m.match)} · ${safe(m.team)}</div>`).join('');
-      $('duplicateReviewPrompt').classList.remove('hidden');$('duplicateReviewPrompt').scrollIntoView({block:'nearest'});$('requestDuplicateReview').focus();return;
+      $('reviewPromptText').textContent=restricted?BROWSER_APPROVAL_MESSAGE:'If everyone is a different person, request admin approval. No team spots are reserved while waiting.';
+      const matchRows=duplicates.map(m=>`<div class="v128-match-list"><strong>${safe(m.name)}</strong> resembles ${safe(m.match)} · ${safe(m.team)}</div>`).join('');
+      $('duplicateReviewMatches').innerHTML=restricted&&duplicates.length?`<details class="v137-conflict-details"><summary>⚠ Possible duplicate matches (${duplicates.length})</summary>${matchRows}</details>`:matchRows;
+      if(restricted)document.activeElement?.blur();
+      signupBackdrop.classList.toggle('v137-restriction-view',restricted);
+      $('duplicateReviewPrompt').classList.remove('hidden');
+      if(restricted){signupBackdrop.querySelector('.signup-modal').scrollTop=0;$('requestDuplicateReview').focus({preventScroll:true});}
+      else{$('duplicateReviewPrompt').scrollIntoView({block:'nearest'});$('requestDuplicateReview').focus();}return;
     }
     if(result?.state==='pending'){
       resetGroupSignup();renderReviewReceipts();closeSignupModal();

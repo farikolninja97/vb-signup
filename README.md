@@ -1,3 +1,15 @@
+# Intermediate Court Queue — V1.37 (responsive revised draft)
+
+- Preserves the existing red signup-restriction warning, strict signup rules, explicit admin approval requirement and direction to speak with an admin for removal. No change to restriction triggers or approval policy.
+- When the server returns a browser restriction, the signup dialog temporarily hides the entry fields (without deleting their contents) and shows the compact warning, rules and two action buttons. Edit names restores the form; closing clears the review prompt, not the entered names. Ordinary duplicate-name review remains inline. The keyboard is blurred when the restriction appears. Duplicate-match details are available through an optional expandable summary.
+- Responsive portrait and two-column short-landscape layouts retain 44px action targets. Scroll remains a fallback for extreme screen sizes, enlarged text, or expanded duplicate details; nothing is clipped intentionally.
+- Upgrade from V1.36: upload all five files in `github-pages/` to the root. Homepage and kiosk retain V1.37. `styles.css` is now included; keep existing config and other files. No SQL, Edge Function or Apple Shortcut changes.
+- Local Chromium layout verification used actual HTML/CSS with a simulated restricted response, both with and without collapsed duplicate details: 320×480, 320×568, 375×667, 390×664, 390×844, 360×640, 412×732, 430×932, 667×375, 568×320, 844×390, 1280×720 and 1440×900. No modal vertical/horizontal scrolling at those sizes with default text scaling. This is viewport emulation, not testing on physical iOS/Android hardware or live Supabase. Test Safari/Chrome on real devices, including keyboard dismissal, approval submission and Edit names. No live deployment performed.
+
+---
+
+## Previous release reference
+
 # Intermediate Court Queue — V1.36
 
 ## Two-court Smart Queue (requested scope)
