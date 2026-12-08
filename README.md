@@ -1,3 +1,14 @@
+# Intermediate Court Queue — V1.38 (Next Team Bell)
+
+- A separate bell beside Next Team on homepage and kiosk requests an admin notification through the existing Apple Watch Pushover setup; it never advances the queue or asks for a PIN.
+- One server-enforced 30-second cooldown covers every visitor, browser, admin and kiosk. The countdown is shared via the existing realtime invalidation channel and backup refresh. Refreshing or switching devices cannot bypass it.
+- Admin Controls → Apple Watch & Pushover → **Disable next-team bell for everyone** saves immediately. The bell stays visible, grey and non-clickable when disabled. Approval notifications are independent. The setting persists across sessions. Bell starts enabled on the first install.
+- Hover tooltip: “This will notify an admin to go to the next team.” No new shortcut or keys needed. Bell requests expire after 20 seconds if not claimed, and are not retried, to avoid stale alerts.
+- Upgrade from the accepted V1.37 Mobile Fit release: run `supabase/v1.38_next_team_bell.txt`, deploy the included `vb-watch/index.ts`, then upload the seven files in `github-pages/` to the repo root. Keep `config.js`, `queue-timing.js`, `kiosk.css`, secrets and existing shortcuts unchanged. See `setup/INSTALL.md` for tests.
+- A public success message means the request was queued, not confirmed delivery. The existing worker health panel remains for approval/test notifications. Live SQL execution and actual Watch delivery still require verification.
+
+---
+
 # Intermediate Court Queue — V1.37 (responsive revised draft)
 
 - Preserves the existing red signup-restriction warning, strict signup rules, explicit admin approval requirement and direction to speak with an admin for removal. No change to restriction triggers or approval policy.

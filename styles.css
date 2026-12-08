@@ -921,3 +921,22 @@ html:not(.rules-accepted),html:not(.rules-accepted) body {overflow:hidden;}
  #duplicateReviewPrompt[data-reason="browser"] .actions{margin-top:3px;}
  #browserRestrictionRules ul{margin:2px 0;}
 }
+
+/* V1.38: shared next-team notification bell, independent of the rotation button. */
+.single-queue .public-court-actions.top-queue-actions {grid-template-columns:minmax(0,1fr) minmax(0,1fr) clamp(48px,14vw,68px);align-items:stretch;}
+.v138-bell-wrap {display:flex;min-width:0;align-self:stretch;}
+.v138-bell-wrap .v138-bell {display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px;width:100%;min-width:0;min-height:48px;padding:5px 3px;border:1px solid #b98b3d;border-radius:12px;background:#59441e;color:#ffdc8b;cursor:pointer;line-height:1;font-weight:800;box-sizing:border-box;}
+.v138-bell-wrap .v138-bell svg {width:24px;height:24px;flex:none;}
+.v138-bell-wrap .v138-bell [data-bell-count] {font-size:12px;font-variant-numeric:tabular-nums;}
+.v138-bell-wrap .v138-bell [data-bell-count]:empty {display:none;}
+.v138-bell-wrap .v138-bell:disabled {background:#393e46!important;border-color:#676e79!important;color:#b8bdc5!important;opacity:1!important;cursor:not-allowed;box-shadow:none;}
+.v138-bell-wrap .v138-bell:focus-visible {outline:3px solid #ffc35c;outline-offset:2px;}
+.v138-bell-status:empty {display:none;}
+.v138-bell-status {overflow-wrap:anywhere;}
+.v138-bell-setting {font-weight:700;}
+/* kiosk.css loads later, so scope selectors to override only the actionbar grid. */
+.kiosk-page .kiosk-actionbar.v138-actionbar {grid-template-columns:minmax(0,1fr) minmax(0,1fr) clamp(52px,12vw,112px);}
+.kiosk-page .kiosk-actionbar.v138-actionbar .v138-bell-status {grid-column:1/-1;margin:0;min-height:0;font-size:clamp(12px,2vw,16px);}
+.kiosk-page .kiosk-actionbar.v138-actionbar .v138-bell {min-height:100%;border-width:2px;border-radius:clamp(12px,1.5vw,22px);}
+.kiosk-page .v138-actionbar .v138-bell svg {width:clamp(24px,4vw,42px);height:clamp(24px,4vw,42px);}
+@media(max-width:390px){.single-queue .top-queue-actions button{font-size:.79rem;padding:8px 4px;}.single-queue .top-queue-actions .v138-bell{padding:4px 2px;}.kiosk-page .v138-actionbar .kiosk-action{font-size:clamp(13px,4vw,17px);gap:3px;padding-inline:4px;}}

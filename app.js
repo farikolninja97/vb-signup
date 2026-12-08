@@ -1,5 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { createNextBell, bellMarkup } from './next-bell.js?v=V1.38';
+
 import { queueTiming, waitLabel, timingSummary, openSpotsLabel } from './queue-timing.js?v=V1.36';
 
 const $ = id => document.getElementById(id);
@@ -667,6 +669,7 @@ function renderPublic() {
     <div class="public-court-actions top-queue-actions" role="group" aria-label="Queue controls">
       ${button('↶ Previous Team','undo','queue','secondary',publicRotating || maintenancePaused)}
       ${button('▶ Next Team','advance','queue','primary',publicRotating || maintenancePaused || !waiting.length || !courts.length)}
+      ${bellMarkup}
     </div>
     ${!admin ? '<p class="hint queue-admin-hint">Next and Previous: enter the shared 4-digit court PIN. Admins can use both without a PIN.</p>' : ''}
     <div class="subtitle">UP NEXT</div>
@@ -676,6 +679,7 @@ function renderPublic() {
       ${hiddenFollowingCount ? `<button type="button" class="secondary queue-expand-button" data-queue-toggle="true" aria-controls="followingTeamsList" aria-expanded="${showAllFollowingTeams}">${showAllFollowingTeams ? 'Show Less ↑' : `Show More ↓ (${hiddenFollowingCount} more ${hiddenFollowingCount===1?'team':'teams'})`}</button>` : ''}` : ''}
   </article>`;
 
+  nextBell.paint();
   renderHistory();
   renderAttendance();
   $('playerCount').textContent = `${players.length} players · ${subs.length} subs`;
@@ -1080,7 +1084,8 @@ async function load(forceAdminRender=false) {
       db.from('team_subs').select('id,team_id,name,preferred_position,source_player_id,created_at').order('created_at'),
       db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,sub_restrictions_disabled,maintenance_paused,vb_rotation_revision_v135').eq('id',true).single(),
       db.from('completed_teams').select('id,team_name,roster,completed_at').gte('completed_at',new Date(Date.now()-30*86400000).toISOString()).order('completed_at',{ascending:false}).order('id',{ascending:false}).limit(1000),
-      db.from('vb_last_sub_assignment').select('source_player_id,team_name,session_started_at')
+      db.from('vb_last_sub_assignment').select('source_player_id,team_name,session_started_at'),
+      db.rpc('vb_next_bell_state_v138')
     ]);
     for (const result of results.slice(0,6)) if (result.error) throw result.error;
     if (readVersion !== latestRead) return;
@@ -1100,6 +1105,7 @@ async function load(forceAdminRender=false) {
     // An unapplied migration must not prevent the existing queue from loading.
     if(results[6].error) console.warn('Retained sub assignments unavailable:',results[6].error.message);
     lastSubAssignments = subAssignmentMap(results[6].data,sessionStartedAt);
+    nextBell.apply(results[7].data);
     renderPublic();
     if (forceAdminRender) document.activeElement?.blur?.();
     renderAdmin();
@@ -1110,7 +1116,7 @@ async function load(forceAdminRender=false) {
     void refreshSignupReviews();
     $('refreshBadge').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
   } catch (error) {
-    timingReadAt=0;refreshPublicTiming();
+    timingReadAt=0;refreshPublicTiming();nextBell.paint();
     $('refreshBadge').textContent = 'Refresh failed: ' + explain(error);
   } finally {
     loading = false;
@@ -1810,7 +1816,7 @@ document.addEventListener('keydown',e=>{
 });
 async function rotateQueue(action,pin=null,snapshot=queueRotationSnapshot()){
   if (!db || publicRotating || maintenancePaused) return;
-  publicRotating=true;
+  publicRotating=true;nextBell.paint();
   $('courtGrid').querySelectorAll('button[data-action]').forEach(button=>{button.disabled=true;});
   message('queueStatus',action==='advance'?'Advancing team…':'Restoring previous team…');
   try {
@@ -2369,6 +2375,7 @@ $('watchCopy').addEventListener('click',()=>void copyWatchField('watchSecret'));
 $('watchCopyEndpoint').addEventListener('click',()=>void copyWatchField('watchEndpoint'));
 // Opening a notification URL after the rules gate closes should open the review popup.
 new MutationObserver(()=>{if(typeof admin!=='undefined')maybeOpenApprovalLink();}).observe(document.documentElement,{attributes:true,attributeFilter:['class']});
+const nextBell=createNextBell(db,{snapshot:()=>{const {p_last,...expected}=queueRotationSnapshot();return expected;},blocked:()=>publicRotating||maintenancePaused||!courts.length||!timingReadAt||Date.now()-timingReadAt>120000,isAdmin:()=>admin,refresh:()=>scheduleRefresh(0),notify:(text,error)=>message('nextBellStatus',text,error)});
 if (!configured) {
   $('setupAlert').classList.remove('hidden');
   $('setupAlert').textContent = 'Database not connected. Check config.js (use the base https://project.supabase.co URL and publishable key).';

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#101827">
   <meta name="description" content="Fullscreen-ready Intermediate Court Queue kiosk showing the first team, the next two teams and their players, and 4-digit PIN-controlled Next and Previous buttons.">
   <title>Intermediate Court Queue · Kiosk</title>
-  <link rel="stylesheet" href="styles.css?v=V1.36">
+  <link rel="stylesheet" href="styles.css?v=V1.38">
   <link rel="stylesheet" href="kiosk.css?v=V1.36">
   <!-- V1.30: Highlight existing SUB labels without modifying kiosk.js or kiosk.css. -->
   <style>
@@ -69,9 +69,11 @@
       <p id="kioskStatus" class="kiosk-status" role="status" aria-live="polite"></p><p class="kiosk-queue-announcement" id="kioskQueueAnnouncement" role="status" aria-live="polite" aria-atomic="true"></p>
     </main>
 
-    <section class="kiosk-actionbar" aria-label="Queue controls: organizers may use a four-digit PIN">
+    <section class="kiosk-actionbar v138-actionbar" aria-label="Queue controls: organizers may use a four-digit PIN">
+      <p id="nextBellStatus" class="v138-bell-status kiosk-status" role="status" aria-live="polite"></p>
       <button type="button" id="kioskPrevious" class="kiosk-action kiosk-action-previous" disabled><span class="kiosk-action-icon" aria-hidden="true">↶</span> Previous Team</button>
       <button type="button" id="kioskNext" class="kiosk-action kiosk-action-next" disabled>Next Team <span class="kiosk-action-icon" aria-hidden="true">▶</span></button>
+      <span id="kioskBellHost"></span>
     </section>
     <div class="kiosk-login-overlay" id="kioskWifiOverlay" hidden><section class="kiosk-login-dialog kiosk-wifi-dialog" role="dialog" aria-modal="true" aria-labelledby="kioskWifiTitle" aria-describedby="kioskWifiDescription" tabindex="-1"><div class="kiosk-login-head"><h2 id="kioskWifiTitle">📶 Venue Wi-Fi</h2><button id="kioskWifiClose" class="kiosk-utility-btn" type="button">✕ Close</button></div><p id="kioskWifiDescription">Connect your phone to the network below.</p><div class="wifi-detail"><span>Network name (SSID)</span><strong id="kioskWifiSsid">Loading…</strong></div><div class="wifi-detail"><label for="kioskWifiPassword">Password</label><div class="wifi-password-row"><input id="kioskWifiPassword" type="text" value="" readonly aria-label="Wi-Fi password"><button id="kioskWifiCopy" type="button" class="kiosk-login-submit">Copy password</button></div></div><p id="kioskWifiStatus" role="status" aria-live="polite"></p></section></div><div class="kiosk-login-overlay" id="kioskPinOverlay" hidden><section class="kiosk-login-dialog" role="dialog" aria-modal="true" aria-labelledby="kioskPinTitle"><div class="kiosk-login-head"><h2 id="kioskPinTitle">Enter court-control PIN</h2><button id="kioskPinClose" class="kiosk-utility-btn" type="button">✕ Close</button></div><p>Enter the four-digit PIN supplied by an organizer to advance or undo the queue.</p><form id="kioskPinForm"><label>Four-digit PIN<input id="kioskPinInput" type="password" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" autocomplete="off" required placeholder="••••"/></label><button class="kiosk-login-submit" type="submit">Confirm</button></form><p class="kiosk-login-error" id="kioskPinStatus" role="status"></p></section></div><div class="kiosk-login-overlay" id="kioskLoginOverlay" hidden>
       <section class="kiosk-login-dialog" role="dialog" aria-modal="true" aria-labelledby="kioskLoginTitle">
@@ -86,8 +88,8 @@
       </section>
     </div>
     <div id="kioskMaintenanceOverlay" class="maintenance-screen hidden" role="dialog" aria-modal="true" aria-labelledby="kioskMaintenanceTitle" aria-describedby="kioskMaintenanceDescription" tabindex="-1"><div class="maintenance-screen-inner"><div class="maintenance-warning-icon" aria-hidden="true">⛔</div><div class="maintenance-stripe">ADMIN WORK IN PROGRESS</div><h1 id="kioskMaintenanceTitle">ADMIN WORK<br>IN PROGRESS</h1><p id="kioskMaintenanceDescription">Queue is temporarily paused. No signups, substitutes, leaves or queue changes can be made.</p><div class="maintenance-stripe">PLEASE WAIT FOR AN ADMIN</div><button type="button" id="kioskMaintenanceAdminAccess" class="maintenance-access">🔒 Admin sign in / Manage queue</button></div></div>
-    <footer class="kiosk-footer"><span id="kioskUpdated">Waiting for latest queue</span><span id="kioskPositionMode" aria-live="polite">Checking position visibility…</span><span>Current Version: <strong>V1.37</strong></span></footer>
+    <footer class="kiosk-footer"><span id="kioskUpdated">Waiting for latest queue</span><span id="kioskPositionMode" aria-live="polite">Checking position visibility…</span><span>Current Version: <strong>V1.38</strong></span></footer>
   </div>
-  <script type="module" src="kiosk.js?v=V1.36"></script>
+  <script type="module" src="kiosk.js?v=V1.38"></script>
 </body>
 </html>

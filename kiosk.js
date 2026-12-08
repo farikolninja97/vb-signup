@@ -1,5 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { createNextBell, bellMarkup } from './next-bell.js?v=V1.38';
+
 import { queueTiming, waitLabel, timingSummary, openSpotsLabel } from './queue-timing.js?v=V1.36';
 
 // Kiosk displays public rosters; Next requires approved Supabase admin login.
@@ -82,6 +84,7 @@ function showActions() {
   $('kioskNext').innerHTML = 'Next Team <span class="kiosk-action-icon" aria-hidden="true">▶</span>';
   updateKioskDayControls();
   syncKioskMaintenanceUI();
+  nextBell.paint();
 }
 function kioskSubLabel(person) {
   return person.isSub ? 'SUB' : (person.subLabel || '');
@@ -169,7 +172,8 @@ async function load() {
       db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,maintenance_paused,vb_rotation_revision_v135').eq('id',true).maybeSingle(),
       db.from('completed_teams').select('id,team_name,roster,completed_at').order('completed_at',{ascending:false}).order('id',{ascending:false}).limit(1),
       db.from('vb_last_sub_assignment').select('source_player_id,team_name,session_started_at'),
-      db.from('completed_teams').select('id,completed_at').gte('completed_at',new Date(Date.now()-30*86400000).toISOString()).order('completed_at',{ascending:false}).order('id',{ascending:false}).limit(1000)
+      db.from('completed_teams').select('id,completed_at').gte('completed_at',new Date(Date.now()-30*86400000).toISOString()).order('completed_at',{ascending:false}).order('id',{ascending:false}).limit(1000),
+      db.rpc('vb_next_bell_state_v138')
     ]);
     for (const result of results.slice(0,5)) if (result.error) throw result.error;
     const [teamRows, playerRows, subRows, settings, history, retained, timingRows] = results;
@@ -219,6 +223,7 @@ async function load() {
     $('kioskPositionMode').textContent = showPlayerPositions ? 'Positions shown' : 'Positions hidden';
     themeName = String(settings.data?.site_theme || 'default');
     document.documentElement.dataset.theme = themeName;
+    nextBell.apply(results[7].data);
     draw();
     $('kioskUpdated').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
     if (!busy) status('');
@@ -528,6 +533,8 @@ async function reconnect() {
   if (!document.hidden && navigator.onLine) subscribe();
 }
 
+const nextBell=createNextBell(db,{snapshot:()=>{const {p_last,...expected}=kioskRotationSnapshot();return expected;},blocked:()=>busy||kioskMaintenancePaused||!timingReadAt||Date.now()-timingReadAt>120000,refresh:()=>scheduleLoad(0),notify:(text,error)=>{const el=$('nextBellStatus');el.textContent=text;el.dataset.error=String(error);}});
+$('kioskBellHost').outerHTML=bellMarkup;nextBell.paint();
 if (!db) {
   status('Database not connected. Check your existing config.js file.',true);
   $('kioskTeamName').textContent = 'Connection needed';
