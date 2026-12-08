@@ -41,6 +41,7 @@ let hasHistory = false;
 let previousTeam = null;
 let registrationClosed = false;
 let sessionStartedAt = null;
+let rotationRevision = null;
 let maxSize = 6;
 let themeName = 'default';
 // Fail closed: do not reveal preferred positions until settings explicitly permit them.
@@ -150,8 +151,8 @@ async function load() {
       db.from('teams').select('id,name,status,queue_order,created_at').eq('status','waiting').order('queue_order'),
       db.from('players').select('id,team_id,name,preferred_position,created_at').order('created_at'),
       db.from('team_subs').select('id,team_id,name,preferred_position,source_player_id,created_at').order('created_at'),
-      db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,maintenance_paused').eq('id',true).maybeSingle(),
-      db.from('completed_teams').select('id,team_name,roster,completed_at').order('id',{ascending:false}).limit(1),
+      db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,maintenance_paused,vb_rotation_revision_v135').eq('id',true).maybeSingle(),
+      db.from('completed_teams').select('id,team_name,roster,completed_at').order('completed_at',{ascending:false}).order('id',{ascending:false}).limit(1),
       db.from('vb_last_sub_assignment').select('source_player_id,team_name,session_started_at')
     ]);
     for (const result of results.slice(0,5)) if (result.error) throw result.error;
@@ -187,6 +188,7 @@ async function load() {
       String(a.id).localeCompare(String(b.id))
     ).map(team=>({...team,members:members.get(team.id) || []}));
     sessionStartedAt = settings.data?.session_started_at || null;
+    rotationRevision = settings.data?.vb_rotation_revision_v135 ?? null;
     previousTeam = (history.data || []).find(item=>sessionStartedAt && new Date(item.completed_at || 0)>=new Date(sessionStartedAt)) || null;
     hasHistory = Boolean(previousTeam);
     maxSize = Number(settings.data?.max_team_size) || 6;
@@ -270,10 +272,13 @@ document.addEventListener('keydown',event=>{
 // PIN is checked by a database function on each press; never stored locally.
 const kioskPinOverlay=$('kioskPinOverlay');
 let kioskPendingAction=null;
+let kioskPendingSnapshot=null;
+function kioskRotationSnapshot(){return {p_revision:rotationRevision,p_session:sessionStartedAt,p_next:waiting[0]?.id??null,p_last:previousTeam?.id!=null?String(previousTeam.id):null};}
 let kioskPinReturnFocus=null;
 function openKioskPin(which){
   kioskPinReturnFocus = which==='advance' ? $('kioskNext') : $('kioskPrevious');
   kioskPendingAction=which;
+  kioskPendingSnapshot=kioskRotationSnapshot();
   $('kioskPinTitle').textContent=which==='advance'?'PIN required · Next Team':'PIN required · Previous Team';
   $('kioskPinStatus').textContent='';
   $('kioskPinInput').value='';
@@ -285,6 +290,7 @@ function closeKioskPin(){
   $('kioskPinInput').value='';
   $('kioskPinStatus').textContent='';
   kioskPendingAction=null;
+  kioskPendingSnapshot=null;
   const target=kioskPinReturnFocus; kioskPinReturnFocus=null;
   if(target?.isConnected)target.focus({preventScroll:true});
 }
@@ -295,10 +301,11 @@ $('kioskPinForm').addEventListener('submit',async event=>{
   const code=$('kioskPinInput').value;
   if(!/^\d{4}$/.test(code)){$('kioskPinStatus').textContent='Enter exactly four digits.';return;}
   const action=kioskPendingAction;
+  if(!action || !kioskPendingSnapshot)return;
   const submit=$('kioskPinForm').querySelector('button[type=submit]');
   submit.disabled=true;
-  try {await runKioskRotation(action,code);closeKioskPin();}
-  catch(error){$('kioskPinStatus').textContent=error?.message||'PIN or queue operation failed';$('kioskPinInput').select();}
+  try {await runKioskRotation(action,code,kioskPendingSnapshot);closeKioskPin();}
+  catch(error){if(error.code==='stale_queue'){closeKioskPin();status(error.message,true);}else{$('kioskPinStatus').textContent=error?.message||'PIN or queue operation failed';$('kioskPinInput').select();}}
   finally {submit.disabled=false;}
 });
 async function rotate(which){
@@ -308,18 +315,19 @@ async function rotate(which){
   if(!kioskAdmin){openKioskPin(which);return;}
   try {await runKioskRotation(which,null);} catch(_){}
 }
-async function runKioskRotation(which,code){
+async function runKioskRotation(which,code,snapshot=kioskRotationSnapshot()){
   if(!db||busy||kioskMaintenancePaused)return;
   busy=true;
   showActions();
   status(which==='advance'?'Moving to the next team…':'Restoring previous team…');
   try {
-    const {data,error}=await db.rpc('vb_rotate_queue_v133',{p_direction:which==='advance'?'next':'previous',p_pin:kioskAdmin?null:code});
+    const {data,error}=await db.rpc('vb_rotate_queue_v135',{p_direction:which==='advance'?'next':'previous',p_pin:kioskAdmin?null:code,...snapshot});
     if(error)throw error;
-    if(!data?.ok)throw new Error(data?.message||'The court-control PIN was rejected.');
+    if(!data?.ok){const e=new Error(data?.message||'The court-control PIN was rejected.');e.code=data?.code;throw e;}
     await load();
     status(which==='advance'?'Queue advanced.':'Previous team restored with its players.');
   }catch(error){
+    if(error.code==='stale_queue')await load();
     status(`Could not ${which==='advance'?'advance':'undo'}: ${error?.message||'Unknown error'}`,true);
     throw error;
   }finally {busy=false;showActions();}

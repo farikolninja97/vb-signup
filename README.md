@@ -1,3 +1,23 @@
+# Intermediate Court Queue — V1.35
+
+## Changes (requested items 4, 5 and 6 only)
+- Website and kiosk send the queue revision, session, next-team ID and last-called history ID captured when the user presses Next/Previous. The server checks the snapshot under the existing shared Watch rotation lock. Stale requests are refused without moving a team. A PIN dialog keeps the original snapshot even if realtime refresh changes the lineup. Refresh and intentionally press again to continue. The Watch prepare/confirm snapshot now includes the rotation revision, including after an undo. Replayed completed Watch confirmations retain their existing saved result.
+- Admin → Apple Watch & Pushover now shows observed worker connection/HTTP status, last health check, whether Pushover environment keys are present, last accepted delivery, failed sends since V1.35, pending and unnotified approval groups, retry time and latest test status. Credential presence is not credential validation; a successful test is needed. A periodic heartbeat checks the worker about every five minutes, even when alerts are disabled. Actual delivery errors use increasing retry delays (1, 2, 4, up to 5 minutes) while due. A failed endpoint is throttled separately. Existing scheduler/lease logic limits overlapping requests. Exact-once delivery is not guaranteed if Pushover accepts a message and the acknowledgement is lost.
+- Integrates the previously supplied Next Roster SQL into the official status RPC. Existing Apple Shortcuts and private device keys remain compatible. No new shortcut, queue signup feature, or unrelated redesign is included. Footer/cache version is V1.35 on homepage and kiosk.
+
+## Upgrade from V1.34
+1. Back up Supabase and install outside play hours. Run `supabase/v1.35_queue_and_watch_reliability.txt` in SQL Editor. The migration is transactional and will stop if the expected legacy rotation RPC signature/security mode differs. Do not proceed after an error.
+2. Redeploy the existing `vb-watch` Edge Function with the included `index.ts`. Keep JWT gateway verification disabled for this function only. Keep all existing secrets.
+3. Upload the six files in `github-pages/` to your existing repository root. Do not overwrite `config.js` or `kiosk.css`. Hard-refresh all homepage and kiosk devices. V1.33/V1.34's old wrapper is no longer executable by browser users; cached older rotation controls must reload. Direct legacy RPC calls and unrelated admin queue edits do not receive the new snapshot guard.
+4. Test the website, kiosk, notification and existing shortcuts using `setup/INSTALL.md`. No new shortcuts or worker keys required.
+
+## Validation
+JavaScript syntax and strict TypeScript checks passed. Local mocked execution of actual website and kiosk functions passed frozen PIN snapshot and stale-action error checks. Actual Edge code passed mocked authentication, idle probe, accepted delivery, rate-limit, missing-credentials and roster-response checks. SQL reviewed but not executed against PostgreSQL/Supabase in this environment; live permissions, concurrency, scheduler and Pushover acceptance must be tested after deployment. No repository push or live database changes performed.
+
+---
+
+## Previous release reference
+
 # Intermediate Court Queue — V1.34: Apple Watch & Pushover integration
 
 ## What's new

@@ -18,6 +18,7 @@ let courts = [], teams = [], players = [], subs = [], completed = [], maxTeamSiz
 let registrationClosed = false;
 let subRestrictionsDisabled = false;
 let sessionStartedAt = null;
+let rotationRevision = null;
 let blockedPeople = [];
 // These are pseudonymous browser-registration hash prefixes, NOT hardware IDs.
 // Never fetched or displayed in the public queue. The local toggle starts OFF.
@@ -415,6 +416,7 @@ function explain(error) {
   }
   if (error?.code === '23505' && /players_name_unique_normalized|team_subs_name_normalized_unique|duplicate player name/i.test(detail)) return 'That name is already registered. Please use a different name.';
   if (error?.code === '23505') return 'A record with that name already exists. ' + detail;
+  if(error?.code === 'PGRST202' && /vb_rotate_queue_v135/i.test(detail)) return 'V1.35 database update is missing. Ask an admin to install it, then refresh.';
   if (error?.code === 'PGRST202' || /Could not find the function public\.(signup_players_batch_owned|join_first_team_as_sub)/i.test(detail)) return 'Required database migration is missing. Run the V1.13 and V1.14 Supabase TXT migrations in order, then refresh. Details: ' + detail;
   if (error?.code === 'PGRST116') return 'The operation did not match a record. Refresh the page and try again.';
   return detail;
@@ -1065,8 +1067,8 @@ async function load(forceAdminRender=false) {
       db.from('teams').select('*').order('queue_order'),
       db.from('players').select('*').order('created_at'),
       db.from('team_subs').select('id,team_id,name,preferred_position,source_player_id,created_at').order('created_at'),
-      db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,sub_restrictions_disabled,maintenance_paused').eq('id',true).single(),
-      db.from('completed_teams').select('id,team_name,roster,completed_at').gte('completed_at',new Date(Date.now()-30*86400000).toISOString()).order('completed_at',{ascending:false}).limit(1000),
+      db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,sub_restrictions_disabled,maintenance_paused,vb_rotation_revision_v135').eq('id',true).single(),
+      db.from('completed_teams').select('id,team_name,roster,completed_at').gte('completed_at',new Date(Date.now()-30*86400000).toISOString()).order('completed_at',{ascending:false}).order('id',{ascending:false}).limit(1000),
       db.from('vb_last_sub_assignment').select('source_player_id,team_name,session_started_at')
     ]);
     for (const result of results.slice(0,6)) if (result.error) throw result.error;
@@ -1078,6 +1080,7 @@ async function load(forceAdminRender=false) {
     maintenancePaused = results[4].data.maintenance_paused===true;
     syncMaintenanceUI();
     sessionStartedAt = results[4].data.session_started_at;
+    rotationRevision = results[4].data.vb_rotation_revision_v135;
     showPlayerPositions = results[4].data.show_player_positions !== false;
     savedSiteTheme = results[4].data.site_theme || 'default';
     if (!themePreviewPending) applyTheme(savedSiteTheme);
@@ -1127,7 +1130,7 @@ async function checkAdmin() {
   $('adminToggle').setAttribute('aria-label', admin ? 'Open Admin Controls' : 'Open Admin Login');
   if (admin) {await loadBlockedPeople();await loadAdminDeviceData();renderAdmin();if (!$('adminSection').classList.contains('hidden')) void refreshWatchSettings();maybeOpenApprovalLink();}
   else {
-    clearWatchSecret();$('watchTokenList').replaceChildren();$('watchStatus').textContent='';$('watchDelivery').textContent='Load settings to check delivery.';blockedPeople=[];adminDeviceCodes.clear();adminSignupGroups.clear();adminDeviceBlocks=[];showAdminDeviceCodes=false;
+    clearWatchSecret();$('watchTokenList').replaceChildren();$('watchStatus').textContent='';$('watchDelivery').textContent='Load settings to check delivery.';$('watchHealth').replaceChildren();blockedPeople=[];adminDeviceCodes.clear();adminSignupGroups.clear();adminDeviceBlocks=[];showAdminDeviceCodes=false;
     // Drop previous admin-only codes from the DOM after logout as well.
     $('adminPlayers').replaceChildren();
     $('blockedDeviceList').replaceChildren();
@@ -1749,6 +1752,10 @@ $('courtGrid').addEventListener('click', event => {
 // The code is never saved in browser storage, HTML or config.js.
 const queuePinBackdrop=$('queuePinBackdrop');
 let pendingQueueAction=null;
+let pendingQueueSnapshot=null;
+function queueRotationSnapshot(){
+  return {p_revision:rotationRevision,p_session:sessionStartedAt,p_next:sortTeams(teams.filter(t=>t.status==='waiting'))[0]?.id??null,p_last:currentSessionHistory()[0]?.id!=null?String(currentSessionHistory()[0].id):null};
+}
 let queuePinReturnFocus=null;
 function closeQueuePin(){
   queuePinBackdrop.classList.add('hidden');
@@ -1756,10 +1763,12 @@ function closeQueuePin(){
   $('queuePinStatus').textContent='';
   const target=queuePinReturnFocus;
   pendingQueueAction=null;
+  pendingQueueSnapshot=null;
   if (target?.isConnected) target.focus({preventScroll:true});
 }
 function openQueuePin(action,buttonElement){
   pendingQueueAction=action;
+  pendingQueueSnapshot=queueRotationSnapshot();
   queuePinReturnFocus=buttonElement;
   $('queuePinTitle').textContent=action==='advance'?'PIN required · Next Team':'PIN required · Previous Team';
   $('queuePinExplanation').textContent='Enter the four-digit PIN set by your organizer. Your PIN is checked securely by Supabase.';
@@ -1779,18 +1788,18 @@ document.addEventListener('keydown',e=>{
     else if(!e.shiftKey && document.activeElement===controls.at(-1)){e.preventDefault();controls[0].focus();}
   }
 });
-async function rotateQueue(action,pin=null){
+async function rotateQueue(action,pin=null,snapshot=queueRotationSnapshot()){
   if (!db || publicRotating || maintenancePaused) return;
   publicRotating=true;
   $('courtGrid').querySelectorAll('button[data-action]').forEach(button=>{button.disabled=true;});
   message('queueStatus',action==='advance'?'Advancing team…':'Restoring previous team…');
   try {
-    const result=await rpc('vb_rotate_queue_v133',{p_direction:action==='advance'?'next':'previous',p_pin:admin?null:pin});
-    if (!result?.ok) throw new Error(result?.message||'Unable to rotate the queue.');
+    const result=await rpc('vb_rotate_queue_v135',{p_direction:action==='advance'?'next':'previous',p_pin:admin?null:pin,...snapshot});
+    if (!result?.ok) {const error=new Error(result?.message||'Unable to rotate the queue.');error.code=result?.code;throw error;}
     message('queueStatus',action==='advance'?'Team saved in History. Next team is now first in line.':'Previous team and its original players restored.');
     await load();
     return true;
-  } catch(error){message('queueStatus',explain(error),true);throw error;}
+  } catch(error){if(error.code==='stale_queue')await load();message('queueStatus',explain(error),true);throw error;}
   finally {publicRotating=false;renderPublic();}
 }
 $('queuePinForm').addEventListener('submit',async e=>{
@@ -1800,8 +1809,8 @@ $('queuePinForm').addEventListener('submit',async e=>{
   if(!/^\d{4}$/.test(pin)){message('queuePinStatus','Enter exactly four digits.',true);return;}
   const submit=$('queuePinForm').querySelector('button[type=submit]');
   submit.disabled=true;
-  try {await rotateQueue(pendingQueueAction,pin);closeQueuePin();}
-  catch(error){message('queuePinStatus',explain(error),true);$('queuePinInput').select();}
+  try {await rotateQueue(pendingQueueAction,pin,pendingQueueSnapshot);closeQueuePin();}
+  catch(error){if(error.code==='stale_queue'){closeQueuePin();message('queueStatus',explain(error),true);}else{message('queuePinStatus',explain(error),true);$('queuePinInput').select();}}
   finally {submit.disabled=false;}
 });
 // Next atomically archives the outgoing team and its roster; Previous restores the latest archive and roster.
@@ -2282,7 +2291,7 @@ document.addEventListener('click',async event => {
   }
 });
 
-// V1.34: admin-only Watch preferences and one-time remote credentials.
+// V1.35: admin-only Watch preferences and one-time remote credentials.
 let watchBusy=false, watchTestTimer=null,watchEpoch=0;
 function clearWatchSecret(){watchEpoch++;$('watchSecret').value='';$('watchSecret').type='password';$('watchSecretBox').classList.add('hidden');$('watchShowSecret').textContent='Show key';if(watchTestTimer){clearInterval(watchTestTimer);watchTestTimer=null;}}
 $('watchEndpoint').value=SUPABASE_URL.replace(/\/$/,'')+'/functions/v1/vb-watch';
@@ -2294,7 +2303,22 @@ function maybeOpenApprovalLink(){
 function renderWatchState(state,applySettings=true){
  if(!admin||!state||typeof state.enabled!=='boolean')return;
  if(applySettings){$('watchEnabled').checked=state.enabled;$('watchReminders').checked=state.reminders;$('watchInterval').value=String(state.reminder_minutes);}
- $('watchDelivery').textContent=(state.configured?'Worker secrets configured. ':'Worker setup incomplete; see INSTALL.md. ')+(state.last_result||'No delivery attempted.')+(state.last_attempt_at?' '+new Date(state.last_attempt_at).toLocaleString():'');
+ const timestamp=value=>value?new Date(value).toLocaleString():'Not recorded';
+ const labels={connected:'Connected (authenticated worker response)',unauthorized:'Unauthorized — compare VB_WATCH_WORKER_KEY in Vault and Edge secrets; check JWT setting',network_error:'Network error or timeout',not_found:'Worker URL not found — check vb-watch deployment',service_error:'Edge Function/database error — check logs',unexpected_response:'Unexpected worker response',vault_missing:'Vault worker setup incomplete',stale:'No recent worker check — verify cron job',unknown:'Not checked yet'};
+ const errors={missing_pushover_keys:'Pushover Edge secrets missing',pushover_auth:'Pushover authentication rejected',pushover_rate_limit:'Pushover usage/rate limit',pushover_rejected:'Pushover rejected the message or credentials',pushover_unavailable:'Pushover server unavailable',pushover_timeout:'Pushover network error or timeout',unknown:'Delivery failed — check Edge Function logs'};
+ const health=$('watchHealth');health.replaceChildren();
+ const add=(label,value)=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=String(value);health.append(dt,dd);};
+ add('Worker connection',(labels[state.worker_health]||'Health unavailable — apply V1.35 SQL')+(state.worker_http?' · HTTP '+state.worker_http:'')+(state.worker_in_flight?' · check queued':''));
+ add('Last worker check',timestamp(state.worker_checked_at));
+ add('Pushover keys',state.pushover_configured===true?'Present (send a test to verify)':state.pushover_configured===false?'Missing — check Edge Function secrets':'Not verified');
+ add('Last accepted delivery',timestamp(state.last_success_at));
+ add('Failed sends since V1.35',state.failed_deliveries??'Unavailable');
+ add('Pending approval groups',state.pending_count??'Unavailable');
+ add('Groups not yet notified',state.unsent_count??'Unavailable');
+ if(state.retry_after&&new Date(state.retry_after)>new Date())add('Retry eligible after',timestamp(state.retry_after));
+ if(state.last_delivery_error)add('Last send error',errors[state.last_delivery_error]||'Unknown delivery error');
+ if(state.test_state&&state.test_state!=='none')add('Latest test',({accepted:'Accepted by Pushover',pending:'Queued / retrying',expired:'Expired — fix errors and send another test'})[state.test_state]||state.test_state);
+ $('watchDelivery').textContent=(state.last_result||'No delivery attempted.')+(state.last_attempt_at?' Last attempt: '+timestamp(state.last_attempt_at):'');
  const host=$('watchTokenList');host.replaceChildren();
  for(const token of state.tokens||[]){const row=document.createElement('div');row.className='v134-token';const info=document.createElement('div');const name=document.createElement('strong');name.textContent=token.label;const detail=document.createElement('p');detail.className='hint';detail.textContent='Expires '+new Date(token.expires_at).toLocaleDateString()+' · '+(token.last_used_at?'Last used '+new Date(token.last_used_at).toLocaleString():'Not used yet');info.append(name,detail);const b=document.createElement('button');b.type='button';b.className='danger small';b.textContent='Revoke';b.addEventListener('click',()=>{if(confirm('Revoke remote access for this device?'))void watchAction('vb_watch_admin_revoke_v134',{p_id:token.id},'Remote key revoked.');});row.append(info,b);host.append(row);}
  if(!host.children.length)host.textContent='No active remote keys.';
@@ -2310,7 +2334,7 @@ async function watchAction(name,args,success){
  if(name==='vb_watch_admin_mint_v134'){$('watchSecret').value=data.key;$('watchSecret').type='password';$('watchSecretBox').classList.remove('hidden');$('watchShowSecret').textContent='Show key';$('watchLabel').value='';const latest=await rpc('vb_watch_admin_state_v134',{});if(admin&&epoch===watchEpoch)renderWatchState(latest);}
  else renderWatchState(data);
  if(admin&&epoch===watchEpoch)message('watchStatus',success);
- if(name==='vb_watch_admin_test_v134'){if(watchTestTimer)clearInterval(watchTestTimer);let tries=0;watchTestTimer=setInterval(()=>{if(!admin||++tries>12){clearInterval(watchTestTimer);watchTestTimer=null;return;}void refreshWatchSettings(false);},5000);}
+ if(name==='vb_watch_admin_test_v134'){if(watchTestTimer)clearInterval(watchTestTimer);let tries=0;watchTestTimer=setInterval(()=>{if(!admin||++tries>36){clearInterval(watchTestTimer);watchTestTimer=null;return;}void refreshWatchSettings(false);},5000);}
  }catch(e){if(admin&&epoch===watchEpoch)message('watchStatus',explain(e),true);}
  finally{watchBusy=false;buttons.forEach(b=>b.disabled=false);}
 }
