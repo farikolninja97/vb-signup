@@ -512,6 +512,12 @@ function teamTitle(team) {
   const count = teamCount(team);
   return `${safe(team.name)} <span class="hint">(${count}/${maxTeamSize}${count>=maxTeamSize?' · FULL':''})</span>`;
 }
+// Eligibility is based on active roster membership, not device ownership.
+function eligibleRosterSub(player,waiting,opening,unrestricted) {
+  const rank=myTeamRank(player,waiting);
+  return rank!==1 && (unrestricted || (opening ? rank>1 : rank>3)) &&
+    !subs.some(sub=>sub.source_player_id===player.id || normalizedPlayerName(sub.name)===normalizedPlayerName(player.name));
+}
 function subFormHtml(team) {
   const count = teamCount(team);
   if (registrationClosed) return '<p class="sub-full">Substitute registration is closed for today.</p>';
@@ -520,10 +526,7 @@ function subFormHtml(team) {
   const opening = openingTeamCount() < 4;
   const unrestricted = subRestrictionsDisabled;
   const waiting = sortTeams(teams.filter(item => item.status === 'waiting'));
-  const eligible = players.filter(player =>
-    Boolean(ownedPlayers[player.id]) && (unrestricted || (opening ? myTeamRank(player,waiting) > 1 : myTeamRank(player,waiting) > 3)) &&
-    !subs.some(sub=>sub.source_player_id===player.id)
-  );
+  const eligible = players.filter(player => eligibleRosterSub(player,waiting,opening,unrestricted));
   const choices = eligible.map(player=>`<option value="${safe(player.id)}" ${player.id===subDraft.playerId?'selected':''}>${safe(player.name)} · ${safe(teamById(player.team_id)?.name || 'Team')}</option>`).join('');
   const anyNew = opening || unrestricted;
   const validChoices = eligible.map(p=>p.id);
@@ -532,16 +535,17 @@ function subFormHtml(team) {
   const explanation = unrestricted
     ? 'Admin has disabled queue-distance and registered-team sub restrictions for this session. Team size, duplicate-name protection and registration closure still apply.'
     : opening
-    ? `Opening four teams: the usual registration and queue-distance sub restrictions are waived (${openingTeamCount()}/4 teams have gone on). Your team still needs an open spot.`
-    : 'You must already be signed up on a team at least three positions behind first. Use the device where you signed up.';
+    ? `Opening four teams: the usual registration and queue-distance sub restrictions are waived (${openingTeamCount()}/4 teams have gone on). The first team still needs an open spot.`
+    : 'You must already be signed up on a team at least three positions behind first. You can select any eligible player from any device.';
   return `<div class="sub-volunteer">
-    <label class="sub-toggle"><input id="subOptIn" type="checkbox" ${subDraft.open?'checked':''} ${!validChoices.length?'disabled':''} /> <span><strong>I'd like to sub for this team</strong><small>${maxTeamSize-count} open ${maxTeamSize-count===1?'spot':'spots'} available</small></span></label>
+    <label class="sub-toggle"><input id="subOptIn" type="checkbox" ${subDraft.open?'checked':''} ${!validChoices.length?'disabled':''} /> <span><strong>Add a substitute for this team</strong><small>${maxTeamSize-count} open ${maxTeamSize-count===1?'spot':'spots'} available</small></span></label>
     <p class="hint">${explanation}</p>
-    ${!validChoices.length ? '<p class="sub-ineligible">No eligible signups on this device under the current rules.</p>' : ''}
+    <p class="hint">Any device can select an eligible player. Only add someone who has agreed to substitute.</p>
+    ${!validChoices.length ? '<p class="sub-ineligible">No eligible players under the current substitute rules.</p>' : ''}
     ${subDraft.open && validChoices.length ? `<form id="subForm" class="sub-fields">
       <label>Who is substituting?<select id="subPlayerChoice" name="subPlayerChoice" required>${choices}${anyNew ? `<option value="__new__" ${subDraft.playerId==='__new__'?'selected':''}>Someone not signed up yet</option>` : ''}</select></label>
       ${anyNew && subDraft.playerId==='__new__' ? '<div class="v128-sub-name"><label>First name<input id="subNewName" class="v128-first" maxlength="45" placeholder="Alex" required></label><label>Last initial<input id="subNewInitial" class="v128-initial" maxlength="1" placeholder="R" required></label></div>' : ''}
-      <button class="primary" type="submit">Add me as a sub</button>
+      <button class="primary" type="submit">Add selected player as a sub</button>
       <p class="message" id="subStatus" role="status"></p>
     </form>` : ''}
   </div>`;
@@ -1656,11 +1660,9 @@ async function submitGroupSignup(confirmReview=false){
   }finally{groupSubmitting=false;syncGroupSignup();$('requestDuplicateReview').disabled=false;}
 }
 $('signupForm').addEventListener('submit',event=>{event.preventDefault();void submitGroupSignup(false);});
-// Subs must already have an active signup owned on this device on a team
-// at least three positions behind first. Server enforces the same restriction.
-// Opening exception: the first four teams sent to play may use a registered
-// substitute from any OTHER team or an unregistered substitute. From the fifth
-// team onward, a substitute must own a signup 3+ positions behind first.
+// Any device can nominate an eligible active roster player. The substitute
+// receives a fresh, independent removal token; original signup ownership stays private.
+// Opening and admin override exceptions still apply. Server must enforce eligibility.
 $('courtGrid').addEventListener('change',event => {
   if (event.target.id === 'subOptIn') {
     subDraft.open = event.target.checked;
@@ -1688,13 +1690,11 @@ $('courtGrid').addEventListener('submit',async event => {
       ensureUniquePlayerName(subName);
       token=privateToken();
     } else {
-      if (!original || !ownedPlayers[original.id]) throw new Error('Choose a signup registered from this device.');
+      if (!original) throw new Error('Choose a player from the active roster.');
       const waiting=sortTeams(teams.filter(t=>t.status==='waiting'));
-      const rank=myTeamRank(original,waiting);
-      if (rank===1 || (!opening && !subRestrictionsDisabled && rank<=3)) throw new Error('Your team is too close to the front to sub for this team.');
-      if (subs.some(sub=>sub.source_player_id===original.id)) throw new Error('You already have an active substitute spot.');
+      if (!eligibleRosterSub(original,waiting,opening,subRestrictionsDisabled)) throw new Error('This player is not eligible to substitute under the current rules.');
       subName=original.name;
-      token=ownedPlayers[original.id];
+      token=privateToken();
       sourceId=original.id;
     }
   } catch(error){message('subStatus',error.message,true);return;}

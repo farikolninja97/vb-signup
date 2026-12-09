@@ -1,3 +1,13 @@
+# Intermediate Court Queue — V1.39 (Cross-device substitutes)
+
+- Select an eligible player from the shared roster, even if another device registered them. No original signup token is shared. The device submitting the substitute receives a new private Leave Sub Spot token; the original team signup is unchanged and remains under its original device's control.
+- Existing first-four-teams and admin override exceptions, normal queue-distance rule, capacity, pending-name checks, registration closure, maintenance, hard browser bans, and soft approval exemption for substitutes are retained. The server validates the roster ID/name pair. Duplicate active substitute spots are rejected by name or source ID.
+- The public receipt RPC locks the queue settings before checking the chosen first team, preventing a concurrent Next from redirecting the submission. Lower-level legacy functions are private so visitors cannot bypass the current public signup checks. Very old cached clients using those direct RPCs must refresh.
+- Upgrade from V1.38: run `supabase/v1.39_cross_device_substitutes.txt` first. Then upload only the four files in `github-pages/` to the root, replacing their older copies. Keep config.js, styles.css, kiosk.js, next-bell.js, queue-timing.js, Edge Function and Watch shortcuts unchanged. Both footers show V1.39. See setup/INSTALL.md for the two-device test plan.
+- Anyone can nominate an eligible player; this is intentionally not identity verification. Only nominate a player who agrees to substitute. Local syntax and eligibility tests were run; live Supabase and physical-device testing remain required.
+
+---
+
 # Intermediate Court Queue — V1.38 (Next Team Bell)
 
 - A separate bell beside Next Team on homepage and kiosk requests an admin notification through the existing Apple Watch Pushover setup; it never advances the queue or asks for a PIN.
