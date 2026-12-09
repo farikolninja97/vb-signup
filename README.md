@@ -1,3 +1,11 @@
+# Intermediate Court Queue — V1.40 (Dual-device substitute withdrawal)
+
+- Both the device holding the new substitute claim and the device holding the linked original player's private signup claim can withdraw the substitute. The buttons appear in the live lineup and My Signups. The original regular signup stays intact; no tokens are copied or shared. An unrelated device cannot remove the sub spot.
+- The original-player path validates the exact linked player ID and private token in Supabase, permits only a waiting substitute, locks against queue rotation, and respects maintenance. Existing `leave_my_sub` and `leave_my_team` are unchanged. Registration closure does not prevent withdrawing an existing waiting linked sub. Existing retained-sub history/labels are unchanged.
+- Upgrade from V1.38 Next Team Bell or V1.39: run the cumulative `supabase/v1.40_dual_device_sub_withdrawal.txt`, then upload the four files in `github-pages/`. No Edge Function, shortcut, config or styling changes. Both footers show V1.40. See setup/INSTALL.md for live tests. Local tests mock the frontend and database calls; live SQL behavior remains to be verified.
+
+---
+
 # Intermediate Court Queue — V1.39 (Cross-device substitutes)
 
 - Select an eligible player from the shared roster, even if another device registered them. No original signup token is shared. The device submitting the substitute receives a new private Leave Sub Spot token; the original team signup is unchanged and remains under its original device's control.

@@ -540,7 +540,7 @@ function subFormHtml(team) {
   return `<div class="sub-volunteer">
     <label class="sub-toggle"><input id="subOptIn" type="checkbox" ${subDraft.open?'checked':''} ${!validChoices.length?'disabled':''} /> <span><strong>Add a substitute for this team</strong><small>${maxTeamSize-count} open ${maxTeamSize-count===1?'spot':'spots'} available</small></span></label>
     <p class="hint">${explanation}</p>
-    <p class="hint">Any device can select an eligible player. Only add someone who has agreed to substitute.</p>
+    <p class="hint">Any device can select an eligible player. Only add someone who has agreed to substitute. Either the original signup device or the device adding the sub can withdraw the sub spot.</p>
     ${!validChoices.length ? '<p class="sub-ineligible">No eligible players under the current substitute rules.</p>' : ''}
     ${subDraft.open && validChoices.length ? `<form id="subForm" class="sub-fields">
       <label>Who is substituting?<select id="subPlayerChoice" name="subPlayerChoice" required>${choices}${anyNew ? `<option value="__new__" ${subDraft.playerId==='__new__'?'selected':''}>Someone not signed up yet</option>` : ''}</select></label>
@@ -550,12 +550,21 @@ function subFormHtml(team) {
     </form>` : ''}
   </div>`;
 }
-// A Leave control appears ONLY on the browser holding that signup's private
-// removal token. The backend still validates the token when the button is used.
+// V1.40: a substitute can be withdrawn by its nominating browser OR by
+// the browser holding the linked original player claim. Never transfer claims.
+function subLeaveAuthorization(sub) {
+  const subToken=ownedSubs[sub.id];
+  if (subToken) return {kind:'sub',token:subToken};
+  if (sub.source_player_id && teamById(sub.team_id)?.status==='waiting') {
+    const originalToken=ownedPlayers[sub.source_player_id];
+    if (originalToken) return {kind:'linked',token:originalToken};
+  }
+  return null;
+}
 function ownedTeamActions(team,members,volunteers) {
   const owned = [
     ...members.filter(player=>Object.hasOwn(ownedPlayers,player.id)).map(player=>({id:player.id,name:player.name,kind:'player'})),
-    ...volunteers.filter(sub=>Object.hasOwn(ownedSubs,sub.id)).map(sub=>({id:sub.id,name:sub.name,kind:'sub'}))
+    ...volunteers.filter(sub=>subLeaveAuthorization(sub)).map(sub=>({id:sub.id,name:sub.name,kind:'sub'}))
   ];
   if(!owned.length)return '';
   return `<div class="queue-my-team-actions" role="group" aria-label="Your signups for ${safe(team.name)}">
@@ -920,7 +929,7 @@ function renderMySignups() {
   const host = $('mySignups');
   if (!host) return;
   const members = players.filter(p=>Object.hasOwn(ownedPlayers,p.id));
-  const standIns = subs.filter(s=>Object.hasOwn(ownedSubs,s.id));
+  const standIns = subs.filter(s=>subLeaveAuthorization(s));
   const records = [
     ...members.map(p=>({...p,kind:'player'})),
     ...standIns.map(s=>({...s,kind:'sub'}))
@@ -933,7 +942,7 @@ function renderMySignups() {
       <div class="hint">${safe(team?.name || 'Team removed')}${showPlayerPositions && person.preferred_position && person.preferred_position !== 'Flexible / Any' ? ` · ${safe(person.preferred_position)}` : ''}</div></div>
       <button class="danger small" type="button" data-leave-kind="${person.kind}" data-leave-id="${safe(person.id)}" ${selfLeaving?'disabled':''}>Leave ${person.kind==='sub'?'sub spot':'team'}</button>
     </div>`;
-  }).join('') : '<p class="hint">No active signups from this device yet. After joining a team or volunteering as a sub, a Leave button will appear here.</p>';
+  }).join('') : '<p class="hint">No active signups you can manage yet. After joining a team, volunteering as a sub, or being selected as a sub, a Leave button will appear here.</p>';
 }
 
 function adminDeviceCode(kind,id) { return adminDeviceCodes.get(`${kind}:${id}`) || null; }
@@ -1733,16 +1742,25 @@ async function handleOwnLeave(event,source) {
   const id = btn.dataset.leaveId;
   const isSub = btn.dataset.leaveKind === 'sub';
   const entry = isSub ? subs.find(x=>x.id===id) : players.find(x=>x.id===id);
-  const token = (isSub?ownedSubs:ownedPlayers)[id];
-  if (!token || !entry) return;
-  const action = isSub ? 'withdraw your substitute spot' : 'leave your team';
-  if (!confirm(`Remove ${entry.name} and ${action}? This cannot be undone except by signing up again if space is available.`)) return;
+  if (!entry) return;
+  const authorization=isSub?subLeaveAuthorization(entry):null;
+  const token=isSub?authorization?.token:ownedPlayers[id];
+  if (!token) return;
+  const prompt=isSub
+    ? `Remove ${entry.name}'s substitute spot? Their original team signup will stay in place.`
+    : `Remove ${entry.name} and leave their team? This cannot be undone except by signing up again if space is available.`;
+  if (!confirm(prompt)) return;
   selfLeaving = true;
   btn.disabled = true;
   renderMySignups();
   try {
-    await rpc(isSub?'leave_my_sub':'leave_my_team',
-      isSub?{sub_id:id,leave_token:token}:{player_id:id,leave_token:token});
+    let alreadyGone=false;
+    if (isSub && authorization.kind==='linked') {
+      alreadyGone=(await rpc('vb_leave_linked_sub_v140',{p_sub_id:id,p_player_token:token}))===false;
+    } else {
+      await rpc(isSub?'leave_my_sub':'leave_my_team',
+        isSub?{sub_id:id,leave_token:token}:{player_id:id,leave_token:token});
+    }
     delete (isSub?ownedSubs:ownedPlayers)[id];
     storeOwned(isSub?OWNED_SUBS_KEY:OWNED_PLAYERS_KEY,isSub?ownedSubs:ownedPlayers);
     if (!isSub) {
@@ -1752,9 +1770,11 @@ async function handleOwnLeave(event,source) {
       if (followedTeam === entry.team_id) setFollow('');
     }
     await load();
-    message(statusId,`${entry.name} was removed successfully.`);
+    message(statusId,alreadyGone?'That substitute spot is no longer active. Queue refreshed.':isSub?`${entry.name}'s substitute spot was removed. Original team signup unchanged.`:`${entry.name} was removed successfully.`);
   } catch(error) {
-    message(statusId,explain(error),true);
+    const detail=error?.code==='PGRST202' && isSub && authorization?.kind==='linked'
+      ? 'Substitute withdrawal update is unavailable. Contact an admin.' : explain(error);
+    message(statusId,detail,true);
   } finally {
     selfLeaving = false;
     if(btn.isConnected) btn.disabled=false;
