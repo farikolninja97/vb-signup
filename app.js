@@ -20,6 +20,8 @@ const db = configured ? createClient(SUPABASE_URL,SUPABASE_ANON_KEY) : null;
 let courts = [], teams = [], players = [], subs = [], completed = [], maxTeamSize = 6;
 let registrationClosed = false;
 let subRestrictionsDisabled = false;
+let ruleOverrides={similar:false,browser:false,sub_distance:false,sub_registered:false};
+let rulesReady=false;
 let sessionStartedAt = null;
 let rotationRevision = null;
 let timingReadAt=0;
@@ -517,7 +519,7 @@ function teamTitle(team) {
 function eligibleRosterSub(player,waiting,opening,unrestricted) {
   const rank=myTeamRank(player,waiting);
   return (player.allow_sub_nominations_v141!==false || !!ownedPlayers[player.id]) &&
-    rank!==1 && (unrestricted || (opening ? rank>1 : rank>3)) &&
+    rank!==1 && (unrestricted || ((opening || ruleOverrides.sub_distance) ? rank>1 : rank>3)) &&
     !subs.some(sub=>sub.source_player_id===player.id || normalizedPlayerName(sub.name)===normalizedPlayerName(player.name));
 }
 function subFormHtml(team) {
@@ -530,7 +532,7 @@ function subFormHtml(team) {
   const waiting = sortTeams(teams.filter(item => item.status === 'waiting'));
   const eligible = players.filter(player => eligibleRosterSub(player,waiting,opening,unrestricted));
   const choices = eligible.map(player=>`<option value="${safe(player.id)}" ${player.id===subDraft.playerId?'selected':''}>${safe(player.name)} · ${safe(teamById(player.team_id)?.name || 'Team')}</option>`).join('');
-  const anyNew = opening || unrestricted;
+  const anyNew = opening || unrestricted || ruleOverrides.sub_registered;
   const validChoices = eligible.map(p=>p.id);
   if (anyNew) validChoices.push('__new__');
   if (!validChoices.includes(subDraft.playerId)) subDraft.playerId = eligible[0]?.id || (anyNew ? '__new__' : '');
@@ -538,7 +540,7 @@ function subFormHtml(team) {
     ? 'Admin has disabled queue-distance and registered-team sub restrictions for this session. Team size, duplicate-name protection and registration closure still apply.'
     : opening
     ? `Opening four teams: the usual registration and queue-distance sub restrictions are waived (${openingTeamCount()}/4 teams have gone on). The first team still needs an open spot.`
-    : 'You must already be signed up on a team at least three positions behind first. You can select any eligible player from any device.';
+    : `${ruleOverrides.sub_registered?'Unregistered substitutes are allowed.':'Substitutes must already be signed up.'} ${ruleOverrides.sub_distance?'Queue-distance rule is waived.':'Registered substitutes must be at least three positions behind first.'} Select any eligible player from any device.`;
   return `<div class="sub-volunteer">
     <label class="sub-toggle"><input id="subOptIn" type="checkbox" ${subDraft.open?'checked':''} ${!validChoices.length?'disabled':''} /> <span><strong>Add a substitute for this team</strong><small>${maxTeamSize-count} open ${maxTeamSize-count===1?'spot':'spots'} available</small></span></label>
     <p class="hint">${explanation}</p>
@@ -1026,6 +1028,7 @@ function updateDayControls() {
 function renderAdmin() {
   if (!admin) return;
   updateDayControls();
+  paintRuleOverrides();
   const editing = document.activeElement;
   // Don't overwrite an unfinished input/select while live updates arrive.
   if (editing && $('adminPanel').contains(editing) &&
@@ -1033,7 +1036,7 @@ function renderAdmin() {
 
   $('maxTeamSize').value = String(maxTeamSize);
   $('showPlayerPositions').checked = showPlayerPositions;
-  $('disableSubRestrictions').checked = subRestrictionsDisabled;
+  paintRuleOverrides();
   $('adminShowDeviceCodes').checked = showAdminDeviceCodes;
   const choices = '<option value="">Unassigned</option>' + sortCourts(courts)
     .map(court => `<option value="${safe(court.id)}">${safe(court.name)}</option>`).join('');
@@ -1099,7 +1102,7 @@ async function load(forceAdminRender=false) {
       db.from('teams').select('*').order('queue_order'),
       db.from('players').select('*').order('created_at'),
       db.from('team_subs').select('id,team_id,name,preferred_position,source_player_id,created_at').order('created_at'),
-      db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,sub_restrictions_disabled,maintenance_paused,vb_rotation_revision_v135').eq('id',true).single(),
+      db.from('queue_settings').select('max_team_size,site_theme,show_player_positions,registration_closed,session_started_at,sub_restrictions_disabled,maintenance_paused,vb_rotation_revision_v135,vb_relax_similar_v142,vb_relax_browser_review_v142,vb_relax_sub_distance_v142,vb_relax_sub_registered_v142').eq('id',true).single(),
       db.from('completed_teams').select('id,team_name,roster,completed_at').gte('completed_at',new Date(Date.now()-30*86400000).toISOString()).order('completed_at',{ascending:false}).order('id',{ascending:false}).limit(1000),
       db.from('vb_last_sub_assignment').select('source_player_id,team_name,session_started_at'),
       db.rpc('vb_next_bell_state_v138')
@@ -1110,6 +1113,9 @@ async function load(forceAdminRender=false) {
     maxTeamSize = results[4].data.max_team_size;
     registrationClosed = results[4].data.registration_closed===true;
     subRestrictionsDisabled = results[4].data.sub_restrictions_disabled===true;
+    const q142=results[4].data;
+    ruleOverrides={similar:q142.vb_relax_similar_v142===true,browser:q142.vb_relax_browser_review_v142===true,sub_distance:q142.vb_relax_sub_distance_v142===true||subRestrictionsDisabled,sub_registered:q142.vb_relax_sub_registered_v142===true||subRestrictionsDisabled};
+    rulesReady=true;paintRuleOverrides();
     maintenancePaused = results[4].data.maintenance_paused===true;
     syncMaintenanceUI();
     sessionStartedAt = results[4].data.session_started_at;
@@ -1610,7 +1616,7 @@ async function refreshSignupReviews(){
     if(admin){
       const [data,soft]=await Promise.all([rpc('vb_admin_signup_reviews_v128',{}),rpc('vb_admin_browser_approval_v130',{})]);if(!admin)return;
       adminSoftSignups=new Map((soft?.signups||[]).map(r=>[`${r.kind}:${r.id}`,r]));
-      $('browserApprovalList').innerHTML=(soft?.restrictions||[]).map(r=>`<article class="v128-admin-card"><strong>Browser ${safe(r.browser)} · Approval required</strong><p class="hint">Associated with ${safe(r.source_name)}. Future requests require review.</p><button type="button" class="secondary small" data-action="removeSoftRestriction" data-id="${safe(r.key)}">Remove approval requirement</button></article>`).join('')||'<p class="hint">No approval-only browser restrictions.</p>';
+      $('browserApprovalList').innerHTML=(soft?.restrictions||[]).map(r=>`<article class="v128-admin-card"><strong>Browser ${safe(r.browser)} · Approval required</strong><p class="hint">Associated with ${safe(r.source_name)}. ${ruleOverrides.browser?'Temporarily suspended by the global override.':'Future regular signups require review.'}</p><button type="button" class="secondary small" data-action="removeSoftRestriction" data-id="${safe(r.key)}">Remove approval requirement</button></article>`).join('')||'<p class="hint">No approval-only browser restrictions.</p>';
       renderAdmin();
       renderApprovalQueue(data?.pending||[]);
       if($('approvalQueueStatus').textContent.startsWith('Review unavailable:'))$('approvalQueueStatus').textContent='';
@@ -1695,7 +1701,7 @@ $('courtGrid').addEventListener('submit',async event => {
   event.preventDefault();if(subSubmitting)return;
   const submit=event.target.querySelector('button[type=submit]');
   const opening=openingTeamCount()<4;
-  const joiningNew=(opening || subRestrictionsDisabled) && subDraft.playerId==='__new__';
+  const joiningNew=(opening || subRestrictionsDisabled || ruleOverrides.sub_registered) && subDraft.playerId==='__new__';
   const original=joiningNew ? null : players.find(player=>player.id===subDraft.playerId);
   let subName, token, sourceId=null;
   try {
@@ -2115,18 +2121,21 @@ $('showPlayerPositions').addEventListener('change', async (event) => {
       .catch(() => { /* The server-side trigger and 60-second fallback still apply. */ });
   }
 });
-$('disableSubRestrictions').addEventListener('change',async event=>{
-  if(!admin || saving){event.target.checked=subRestrictionsDisabled;return;}
-  const requested=event.target.checked;
-  const previous=subRestrictionsDisabled;
-  subRestrictionsDisabled=requested;
-  renderPublic();
-  const saved=await runAdmin(async()=>{
-    const value=await rpc('vb_admin_set_sub_restrictions',{p_disabled:requested});
-    if(value!==requested)throw new Error('Supabase did not confirm the new sub restriction setting.');
-  },requested?'Sub eligibility restrictions disabled for this session. Team size and safety checks still apply.':'Normal sub eligibility restrictions restored.');
-  if(!saved){subRestrictionsDisabled=previous;renderPublic();}
-});
+const ruleInputs={similar:'relaxSimilar',browser:'relaxBrowser',sub_distance:'relaxSubDistance',sub_registered:'relaxSubRegistered'};
+function paintRuleOverrides(){
+ for(const [key,id] of Object.entries(ruleInputs)){const input=$(id);input.checked=ruleOverrides[key];input.disabled=!admin||!rulesReady||saving;}
+ $('restoreRules').disabled=!admin||!rulesReady||saving||!Object.values(ruleOverrides).some(Boolean);
+}
+async function saveRuleOverride(key,disabled){
+ if(!admin||!rulesReady||saving){paintRuleOverrides();return;}
+ if(disabled&&!confirm('Temporarily disable this restriction for everyone?')){paintRuleOverrides();return;}
+ if(key==='restore'&&!confirm('Restore the four temporary signup and substitute rules? Saved bans, session status, PIN, capacity and bell settings stay unchanged.')){paintRuleOverrides();return;}
+ let result;
+ const ok=await runAdmin(async()=>{result=await rpc('vb_admin_set_rules_v142',{p_rule:key,p_disabled:disabled});if(!result||Object.keys(ruleInputs).some(k=>typeof result[k]!=='boolean'))throw Error('Restriction setting was not confirmed.');ruleOverrides=result;},key==='restore'?'Normal signup and substitute rules restored.':'Restriction setting saved for everyone.');
+ paintRuleOverrides();
+}
+for(const [key,id] of Object.entries(ruleInputs))$(id).addEventListener('change',event=>{const value=event.target.checked;event.target.blur();void saveRuleOverride(key,value);});
+$('restoreRules').addEventListener('click',()=>void saveRuleOverride('restore',false));
 $('saveQueuePin').addEventListener('click',async()=>{
   if(!admin||saving)return;
   const code=$('newQueuePin').value.trim();

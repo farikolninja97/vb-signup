@@ -212,3 +212,7 @@ JavaScript syntax and local mocked-browser checks; no live Supabase changes or G
 - JavaScript syntax check passed. Local Chromium tests passed at 320×640, 390×844, 768×1024 and 1280×800 for multi-player typing, row removal/addition, name cleanup and regular group submission.
 - Mock Supabase browser tests passed for the browser-restriction prompt, pending group and substitute receipts, storing approved substitute ownership, and adding/removing the restriction via the admin UI beside the existing hard-ban action.
 - The migration was reviewed against the V1.28/V1.29 RPC contracts, but has NOT been executed against a PostgreSQL/Supabase instance. Actual database privileges, legacy ownership claims, capacity/race behavior and hard-ban interactions need live testing. No GitHub push or live database modification was performed.
+
+
+## V1.42 — Central Restrictions & Safety
+Run `supabase/v1.42_restrictions.txt` after V1.41, then upload the five changed GitHub files. The panel consolidates existing controls, with four temporary server-enforced rule overrides; restore resets only those four, not bans, session, PIN, team capacity or bell. Existing pending requests are not auto-approved. New session resets these overrides. Always-on identity/data protection cannot be disabled. No Edge Function changes.

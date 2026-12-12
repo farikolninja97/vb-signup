@@ -946,3 +946,24 @@ html:not(.rules-accepted),html:not(.rules-accepted) body {overflow:hidden;}
 .v141-sub-preference input{margin-top:3px;flex:none}
 .v141-sub-preference span{min-width:0;overflow-wrap:anywhere}
 .my-signup-row>div{min-width:0}
+
+/* V1.42 — grouped admin navigation; reuse existing controls without duplication. */
+.v142-admin-group { border:1px solid var(--border,#526275); border-radius:12px; margin:10px 0; min-width:0; }
+.v142-admin-group > summary { cursor:pointer; padding:12px; list-style:none; display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.v142-admin-group > summary::-webkit-details-marker { display:none; }
+.v142-admin-group > summary::after { content:'+'; font-size:1.35rem; flex:none; }
+.v142-admin-group[open] > summary::after { content:'−'; }
+.v142-admin-group > summary span { min-width:0; }
+.v142-admin-group > summary strong,.v142-admin-group > summary small { display:block; overflow-wrap:anywhere; }
+.v142-admin-group > summary small,.v142-rule small { font-size:.82rem; opacity:.85; margin-top:3px; font-weight:normal; }
+.v142-group-body { padding:0 12px 12px; min-width:0; }
+.v142-group-body > h3 { margin-top:14px; }
+.v142-rule-grid { display:grid; gap:8px; }
+.v142-rule-grid > h3,.v142-rule-grid > p { margin:3px 0; }
+.v142-rule { display:flex; align-items:flex-start; gap:10px; padding:10px; border:1px solid var(--border,#526275); border-radius:8px; min-width:0; }
+.v142-rule input[type=checkbox] { flex:none; width:20px; height:20px; margin:2px 0; }
+.v142-rule span,.v142-rule small { display:block; min-width:0; overflow-wrap:anywhere; }
+.v142-rule:has(input:checked) { border-color:#c89949; }
+#restrictionsPanel .v142-admin-group { margin:9px 0; }
+#adminPanel > #adminStatus:empty,#v142RuleStatus:empty { display:none; }
+@media(max-width:480px){.v142-admin-group > summary{padding:10px}.v142-group-body{padding:0 8px 9px}.v142-rule{padding:9px}.v142-rule-grid button{white-space:normal;overflow-wrap:anywhere;}}
