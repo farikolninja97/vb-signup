@@ -967,3 +967,37 @@ html:not(.rules-accepted),html:not(.rules-accepted) body {overflow:hidden;}
 #restrictionsPanel .v142-admin-group { margin:9px 0; }
 #adminPanel > #adminStatus:empty,#v142RuleStatus:empty { display:none; }
 @media(max-width:480px){.v142-admin-group > summary{padding:10px}.v142-group-body{padding:0 8px 9px}.v142-rule{padding:9px}.v142-rule-grid button{white-space:normal;overflow-wrap:anywhere;}}
+
+/* V1.43 — Utility navigation stays inside the header at every viewport width.
+   Keep the three everyday links on the first mobile row; admin-only controls
+   flow below. Do not change visibility, IDs or event handlers. */
+@media (max-width:1000px) {
+  header.topbar { display:flex; flex-direction:column; flex-wrap:nowrap; gap:8px; }
+  header.topbar > div:first-child { min-width:0; width:100%; }
+  header.topbar .topbar-utility {
+    position:relative; inset:auto; order:-1; align-self:stretch;
+    width:100%; max-width:100%; min-width:0;
+    display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px;
+    align-items:stretch;
+  }
+  header.topbar .topbar-utility > :is(a,button) {
+    min-width:0; max-width:100%; width:100%; min-height:44px;
+    margin:0; padding:7px 5px; white-space:normal;
+    text-align:center; line-height:1.2; overflow-wrap:anywhere; flex-wrap:wrap; gap:3px;
+  }
+  header.topbar .topbar-utility #adminToggle { white-space:normal; margin:0; }
+  header.topbar .topbar-utility #maintenanceHeaderToggle { grid-column:span 2; }
+  header.topbar .topbar-utility #approvalTopCount { min-width:0; max-width:100%; }
+  /* iPhone landscape/notch safe areas; keep the existing vertical theme padding. */
+  header.topbar, :root[data-theme="cosvolleyball"] header.topbar {
+    padding-left:max(16px,env(safe-area-inset-left));
+    padding-right:max(16px,env(safe-area-inset-right));
+  }
+}
+/* Keep the desktop utility row right-aligned and reserve its own space,
+   preventing overlap with the brand even with every admin action visible. */
+@media (min-width:1001px) {
+  header.topbar { display:flex; flex-direction:column; flex-wrap:nowrap; gap:5px; }
+  header.topbar .topbar-utility { position:relative; inset:auto; order:-1; align-self:flex-end; max-width:100%; min-width:0; flex-wrap:wrap; justify-content:flex-end; }
+  header.topbar .topbar-utility > :is(a,button) { max-width:100%; min-width:0; white-space:normal; }
+}

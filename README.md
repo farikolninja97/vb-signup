@@ -1,3 +1,11 @@
+# Intermediate Court Queue — V1.43 (Mobile Admin button fix)
+
+- Keep Wi-Fi, Kiosk and Admin visible in the first mobile navigation row. Pause/Resume Queue and Approvals flow below when shown. No additional controls or menus. Desktop controls remain top-right, in their own row.
+- Install after V1.42 by replacing `index.html`, `kiosk.html`, `styles.css` and `README.md` in the GitHub Pages root. CSS cache version and both footers are V1.43. Existing app.js, kiosk.js, config.js, database and Edge Function are unchanged. No SQL required.
+- Isolated Chromium header layout checks passed for 16 viewport sizes × 5 theme states × 4 admin visibility states (320 checks); the old clipping reproduced at 375px. External assets and scripts were excluded. Physical iPhone Safari/Android Chrome and live functional testing are still required.
+
+---
+
 # Intermediate Court Queue — V1.41 (Self-service protections)
 
 - Pending approvals expire automatically when their target team is called or deleted. The request history remains; pending names become available immediately. The receipt shows that another team can be selected. Previous does not revive expired requests. A temporarily full team does not expire a request.
