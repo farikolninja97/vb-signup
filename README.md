@@ -1,3 +1,13 @@
+# Intermediate Court Queue — V1.41 (Self-service protections)
+
+- Pending approvals expire automatically when their target team is called or deleted. The request history remains; pending names become available immediately. The receipt shows that another team can be selected. Previous does not revive expired requests. A temporarily full team does not expire a request.
+- My Signups has an opt-out per waiting player: **Allow other players to add me as a substitute**. Defaults to on for new/existing players. Only the original claim holder can change it. When off, other devices cannot nominate that player, but the original device can still volunteer them with a separate new sub token. Existing sub spots stay until withdrawn by either authorized device. Settings last for the active registration, not a future signup.
+- Existing V1.40 dual-device withdrawal, restrictions, bell, timing, Watch and admin controls are unchanged.
+- Install from V1.40: run `supabase/v1.41_self_service_protections.txt`, then upload the five files in `github-pages/`. Preserve config.js and all other files. Both footers show V1.41. See setup/INSTALL.md.
+- Local source/syntax checks only; live PostgreSQL and multi-device verification required.
+
+---
+
 # Intermediate Court Queue — V1.40 (Dual-device substitute withdrawal)
 
 - Both the device holding the new substitute claim and the device holding the linked original player's private signup claim can withdraw the substitute. The buttons appear in the live lineup and My Signups. The original regular signup stays intact; no tokens are copied or shared. An unrelated device cannot remove the sub spot.

@@ -75,6 +75,7 @@ function privateToken() {
 }
 let subDraft = {open:false,playerId:'',teamId:null};
 let selfLeaving = false;
+const subPreferenceBusy=new Set();
 const THEME_NAMES = ['default','halloween','christmas','thanksgiving','valentines','stpatricks','fourthofjuly','cosvolleyball'];
 let siteTheme = 'default';
 let themePreviewPending = false;
@@ -515,7 +516,8 @@ function teamTitle(team) {
 // Eligibility is based on active roster membership, not device ownership.
 function eligibleRosterSub(player,waiting,opening,unrestricted) {
   const rank=myTeamRank(player,waiting);
-  return rank!==1 && (unrestricted || (opening ? rank>1 : rank>3)) &&
+  return (player.allow_sub_nominations_v141!==false || !!ownedPlayers[player.id]) &&
+    rank!==1 && (unrestricted || (opening ? rank>1 : rank>3)) &&
     !subs.some(sub=>sub.source_player_id===player.id || normalizedPlayerName(sub.name)===normalizedPlayerName(player.name));
 }
 function subFormHtml(team) {
@@ -540,7 +542,7 @@ function subFormHtml(team) {
   return `<div class="sub-volunteer">
     <label class="sub-toggle"><input id="subOptIn" type="checkbox" ${subDraft.open?'checked':''} ${!validChoices.length?'disabled':''} /> <span><strong>Add a substitute for this team</strong><small>${maxTeamSize-count} open ${maxTeamSize-count===1?'spot':'spots'} available</small></span></label>
     <p class="hint">${explanation}</p>
-    <p class="hint">Any device can select an eligible player. Only add someone who has agreed to substitute. Either the original signup device or the device adding the sub can withdraw the sub spot.</p>
+    <p class="hint">Any device can select an eligible player who allows nominations. Only add someone who has agreed to substitute. Players can turn off nominations in My Signups. Either the original signup device or the device adding the sub can withdraw the sub spot.</p>
     ${!validChoices.length ? '<p class="sub-ineligible">No eligible players under the current substitute rules.</p>' : ''}
     ${subDraft.open && validChoices.length ? `<form id="subForm" class="sub-fields">
       <label>Who is substituting?<select id="subPlayerChoice" name="subPlayerChoice" required>${choices}${anyNew ? `<option value="__new__" ${subDraft.playerId==='__new__'?'selected':''}>Someone not signed up yet</option>` : ''}</select></label>
@@ -937,9 +939,11 @@ function renderMySignups() {
   host.innerHTML = records.length ? records.map(person => {
     const team = teamById(person.team_id);
     const label = person.kind==='sub'?'SUB':'PLAYER';
+    const allow=person.allow_sub_nominations_v141!==false;
+    const preference=person.kind==='player' && team?.status==='waiting' && typeof person.allow_sub_nominations_v141==='boolean' ? `<label class="sub-toggle v141-sub-preference"><input type="checkbox" data-sub-preference="${safe(person.id)}" ${allow?'checked':''} ${subPreferenceBusy.has(person.id)||maintenancePaused?'disabled':''}><span>Allow other players to add me as a substitute<small>${allow?'Anyone eligible can nominate you.':'Only this signup device can nominate you.'}</small></span></label>` : '';
     return `<div class="my-signup-row">
       <div><strong>${safe(person.name)}</strong> <span class="sub-tag">${label}</span>
-      <div class="hint">${safe(team?.name || 'Team removed')}${showPlayerPositions && person.preferred_position && person.preferred_position !== 'Flexible / Any' ? ` · ${safe(person.preferred_position)}` : ''}</div></div>
+      <div class="hint">${safe(team?.name || 'Team removed')}${showPlayerPositions && person.preferred_position && person.preferred_position !== 'Flexible / Any' ? ` · ${safe(person.preferred_position)}` : ''}</div>${preference}</div>
       <button class="danger small" type="button" data-leave-kind="${person.kind}" data-leave-id="${safe(person.id)}" ${selfLeaving?'disabled':''}>Leave ${person.kind==='sub'?'sub spot':'team'}</button>
     </div>`;
   }).join('') : '<p class="hint">No active signups you can manage yet. After joining a team, volunteering as a sub, or being selected as a sub, a Leave button will appear here.</p>';
@@ -1546,8 +1550,8 @@ function resetGroupSignup(){
 }
 function renderReviewReceipts(){
   const host=$('mySignupReviews');if(!host)return;
-  const labels={approved:'Approved — check your team',partial:'Partially approved',rejected:'Not approved',expired:'Request expired',cancelled:'Cancelled',missing:'Request not found — ask an admin before retrying'};
-  host.innerHTML=Object.values(signupReviewReceipts).map(r=>`<div class="v128-review-receipt"><strong>${safe((r.names||[]).join(', '))}${r.kind==='sub'?' · SUB':''}</strong><div class="hint">${safe(r.teamName)} · ${safe(labels[r.state]||'Awaiting admin approval — no spot reserved')}</div>${r.state==='partial'?`<p>Approved: ${safe(r.approvedNames.join(', '))}<br>Not approved: ${safe(r.declinedNames.join(', '))}</p>`:''}${r.secret&&r.state==='pending'?`<button type="button" class="secondary small" data-cancel-review="${safe(r.id)}">Cancel request</button>`:''}${['approved','partial','rejected','expired','missing','cancelled'].includes(r.state)?`<button type="button" class="secondary small" data-dismiss-review="${safe(r.id)}">Dismiss</button>`:''}</div>`).join('');
+  const labels={approved:'Approved — check your team',partial:'Partially approved',rejected:'Not approved',expired:'Request expired — you can sign up again',cancelled:'Cancelled',missing:'Request not found — ask an admin before retrying'};
+  host.innerHTML=Object.values(signupReviewReceipts).map(r=>`<div class="v128-review-receipt"><strong>${safe((r.names||[]).join(', '))}${r.kind==='sub'?' · SUB':''}</strong><div class="hint">${safe(r.teamName)} · ${safe(r.state==='expired'&&r.expiredReason==='team_unavailable'?'Team no longer available — choose another team':labels[r.state]||'Awaiting admin approval — no spot reserved')}</div>${r.state==='partial'?`<p>Approved: ${safe(r.approvedNames.join(', '))}<br>Not approved: ${safe(r.declinedNames.join(', '))}</p>`:''}${r.secret&&r.state==='pending'?`<button type="button" class="secondary small" data-cancel-review="${safe(r.id)}">Cancel request</button>`:''}${['approved','partial','rejected','expired','missing','cancelled'].includes(r.state)?`<button type="button" class="secondary small" data-dismiss-review="${safe(r.id)}">Dismiss</button>`:''}</div>`).join('');
 }
 $('mySignupReviews').addEventListener('click',async event=>{
   const c=event.target.closest('[data-cancel-review]');
@@ -1568,7 +1572,7 @@ function acceptReviewIds(receipt,ids,indices=null){
   delete receipt.tokens;delete receipt.secret;return true;
 }
 function notifyReviewDecision(r){
-  const msg=r.state==='partial'?`Partially approved: ${r.approvedNames.join(', ')}. Not approved: ${r.declinedNames.join(', ')}.`:`${(r.names||[]).join(', ')}: ${r.state==='approved'?'Signup approved':r.state==='rejected'?'Signup not approved':'Request expired'}.`;
+  const msg=r.state==='partial'?`Partially approved: ${r.approvedNames.join(', ')}. Not approved: ${r.declinedNames.join(', ')}.`:`${(r.names||[]).join(', ')}: ${r.state==='approved'?'Signup approved':r.state==='rejected'?'Signup not approved':r.expiredReason==='team_unavailable'?'Team no longer available — sign up again':'Request expired — sign up again'}.`;
   $('approvalNotice').textContent=msg+' Tap to view My Signups.';$('approvalNotice').classList.remove('hidden');
   if(notificationsEnabled&&'Notification' in window&&Notification.permission==='granted'){try{new Notification('Volleyball signup update',{body:msg});}catch(_){}}
 }
@@ -1599,7 +1603,7 @@ async function refreshSignupReviews(){
       for(const row of results||[]){
         const r=signupReviewReceipts[row.id];if(!r)continue;
         if(row.state==='approved'){if(acceptReviewIds(r,row.ids,row.approved_indices)){if(r.kind!=='sub')setFollow(r.teamId);scheduleRefresh(0);notifyReviewDecision(r);}}
-        else{const previous=r.state;r.state=row.state;if(['rejected','expired','missing','cancelled'].includes(row.state)){delete r.tokens;delete r.secret;if(previous!==row.state&&['rejected','expired'].includes(row.state))notifyReviewDecision(r);}}
+        else{const previous=r.state;r.state=row.state;if(row.expired_reason)r.expiredReason=row.expired_reason;if(['rejected','expired','missing','cancelled'].includes(row.state)){delete r.tokens;delete r.secret;if(previous!==row.state&&['rejected','expired'].includes(row.state))notifyReviewDecision(r);}}
       }
       storeOwned(REVIEW_STORAGE,signupReviewReceipts);renderReviewReceipts();renderMySignups();
     }
@@ -1659,6 +1663,7 @@ async function submitGroupSignup(confirmReview=false){
       resetGroupSignup();renderReviewReceipts();closeSignupModal();
       showSignupToast('pending','Approval requested',browserReview?BROWSER_APPROVAL_PENDING:'No team spots are reserved yet. Ask an admin to review your group, then check My Signups.');return;
     }
+    if(result?.state==='expired'){receipt.state='expired';delete receipt.tokens;delete receipt.secret;storeOwned(REVIEW_STORAGE,signupReviewReceipts);renderReviewReceipts();throw new Error('That approval request expired. Choose an available team and sign up again.');}
     if(result?.state!=='approved'||!acceptReviewIds(receipt,result.ids))throw new Error('Check My Signups before trying again. Your private receipt can recover the registration.');
     delete signupReviewReceipts[receipt.id];storeOwned(REVIEW_STORAGE,signupReviewReceipts);
     setFollow(selectedTeam);resetGroupSignup();closeSignupModal();await load();
@@ -1716,7 +1721,7 @@ $('courtGrid').addEventListener('submit',async event => {
     receipt={id:privateToken(),secret:privateToken(),teamId:target.id,teamName:target.name,names:[subName],tokens:[token],kind:'sub',state:'pending'};
     signupReviewReceipts[receipt.id]=receipt;
     if(!storeOwned(REVIEW_STORAGE,signupReviewReceipts))throw new Error('Enable browser storage to save the private substitute receipt.');
-    const result=await rpc('vb_join_sub_v130',{p_team:target.id,p_name:subName,p_position:original?.preferred_position||'Flexible / Any',p_source:sourceId,p_token:token,p_device:getDeviceId(),p_request_id:receipt.id,p_secret:receipt.secret});
+    const result=await rpc('vb_join_sub_v141',{p_team:target.id,p_name:subName,p_position:original?.preferred_position||'Flexible / Any',p_source:sourceId,p_token:token,p_device:getDeviceId(),p_request_id:receipt.id,p_secret:receipt.secret,p_owner_token:sourceId?ownedPlayers[sourceId]||null:null});
     if(result?.state==='pending'){
       subDraft={open:false,playerId:'',teamId:null};renderPublic();renderReviewReceipts();
       showSignupToast('pending','Substitute approval requested',BROWSER_APPROVAL_PENDING);return;
@@ -1782,6 +1787,22 @@ async function handleOwnLeave(event,source) {
   }
 }
 $('mySignups').addEventListener('click',event=>{void handleOwnLeave(event,'popup');});
+$('mySignups').addEventListener('change',async event=>{
+  const input=event.target.closest('input[data-sub-preference]');if(!input)return;
+  const id=input.dataset.subPreference, token=ownedPlayers[id], person=players.find(p=>p.id===id);
+  if(!token||!person||subPreferenceBusy.has(id)) {renderMySignups();return;}
+  const requested=input.checked;subPreferenceBusy.add(id);renderMySignups();
+  try {
+    const saved=await rpc('vb_set_sub_nominations_v141',{p_player:id,p_token:token,p_allow:requested});
+    if(saved!==requested)throw new Error('Preference not confirmed. Refresh and try again.');
+    const current=players.find(p=>p.id===id);if(current)current.allow_sub_nominations_v141=saved;
+    renderPublic();
+    message('leaveStatus',saved?'Other players can now nominate '+person.name+'.':'Other devices can no longer nominate '+person.name+'. Existing sub spots can still be withdrawn separately.');
+    if(realtimeChannel&&realtimeConnected)void realtimeChannel.send({type:'broadcast',event:'queue_changed',payload:{refresh:true}}).catch(()=>{});
+    scheduleRefresh(0);
+  } catch(error){message('leaveStatus',publicSignupFailure(error),true);scheduleRefresh(0);}
+  finally{subPreferenceBusy.delete(id);renderMySignups();}
+});
 $('courtGrid').addEventListener('click',event=>{void handleOwnLeave(event,'queue');});
 
 // Expand/collapse is display-only; it never contacts Supabase or advances the queue.
