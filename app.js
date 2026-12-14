@@ -1178,7 +1178,7 @@ async function checkAdmin() {
     // Drop previous admin-only codes from the DOM after logout as well.
     $('adminPlayers').replaceChildren();
     $('blockedDeviceList').replaceChildren();
-    $('nameAlertList').replaceChildren();$('nameAlertCount').textContent='0';$('ruleAlertList').replaceChildren();$('ruleAlertCount').textContent='0';adminSoftSignups.clear();$('browserApprovalList').replaceChildren();$('duplicateReviewList').replaceChildren();$('duplicateReviewBans').replaceChildren();$('duplicateReviewCount').textContent='0';
+    $('nameAlertList').replaceChildren();$('nameAlertCount').textContent='0';$('trustedNameList').replaceChildren();$('trustedNameCount').textContent='0';$('trustedNameStatus').textContent='';$('ruleAlertList').replaceChildren();$('ruleAlertCount').textContent='0';adminSoftSignups.clear();$('browserApprovalList').replaceChildren();$('duplicateReviewList').replaceChildren();$('duplicateReviewBans').replaceChildren();$('duplicateReviewCount').textContent='0';
   }
   renderPublic(); // Admins bypass the PIN; everyone else must enter it at each rotation.
 }
@@ -1621,11 +1621,21 @@ function renderRuleAlerts(rows){
 function renderNameAlerts(rows){
  const host=$('nameAlertList');
  $('nameAlertCount').textContent=rows.length;
- $('approvalTopCount').textContent=approvalRows.length+rows.length;
- $('openApprovalQueue').classList.toggle('has-pending',approvalRows.length+rows.length>0);
- $('openApprovalQueue').setAttribute('aria-label',`Admin reviews: ${approvalRows.length} approvals, ${rows.length} name alerts`);
+ const count=approvalRows.length+rows.length+Number($('ruleAlertCount').textContent||0);
+ $('approvalTopCount').textContent=count;
+ $('openApprovalQueue').classList.toggle('has-pending',count>0);
+ $('openApprovalQueue').setAttribute('aria-label',`Admin reviews: ${count} open`);
  const date=v=>v?new Date(v).toLocaleString():'Unknown';
- host.innerHTML=rows.map(r=>`<article class="v128-admin-card"><strong>${safe(r.name)} ↔ ${safe(r.matched_name)}</strong><p class="hint">New signup: ${safe(r.team)} · ${safe(date(r.created_at))}<br>Matching signup: ${safe(r.matched_team)} · ${safe(date(r.matched_created_at))}</p><p>Browser ${safe(r.browser)} ↔ ${safe(r.matched_browser||'Unknown')}<br><strong>${r.browser_match==='same'?'Same recorded browser':r.browser_match==='different'?'Different recorded browsers':'Browser comparison unavailable'}</strong></p><p class="hint">${r.active?'New signup is still active.':'New signup is no longer active.'} Similar names or shared browsers are not proof of abuse.</p><div class="actions"><button class="primary small" data-action="nameAlertDismiss" data-id="${safe(r.id)}">No issue — dismiss</button><button class="secondary small" data-action="nameAlertApproval" data-id="${safe(r.id)}">Require future approval</button><button class="danger small" data-action="nameAlertBan" data-id="${safe(r.id)}">Ban new signup browser</button></div></article>`).join('')||'<p class="hint">No open name alerts.</p>';
+ host.innerHTML=rows.map(r=>`<article class="v128-admin-card"><strong>${safe(r.name)} ↔ ${safe(r.matched_name)}</strong><p class="hint">New signup: ${safe(r.team)} · ${safe(date(r.created_at))}<br>Matching signup: ${safe(r.matched_team)} · ${safe(date(r.matched_created_at))}</p><p>Browser ${safe(r.browser)} ↔ ${safe(r.matched_browser||'Unknown')}<br><strong>${r.browser_match==='same'?'Same recorded browser':r.browser_match==='different'?'Different recorded browsers':'Browser comparison unavailable'}</strong></p><p class="hint">${r.active?'New signup is still active.':'New signup is no longer active.'} Similar names or shared browsers are not proof of abuse.</p><div class="actions">${r.browser&&r.matched_browser?`<button type="button" class="primary small" data-action="nameAlertTrust" data-id="${safe(r.id)}">Trust match — remember</button>`:'<p class="hint">Both browser codes are required to save trust.</p>'}<button type="button" class="secondary small" data-action="nameAlertDismiss" data-id="${safe(r.id)}">Dismiss this time only</button><button class="secondary small" data-action="nameAlertApproval" data-id="${safe(r.id)}">Require future approval</button><button class="danger small" data-action="nameAlertBan" data-id="${safe(r.id)}">Ban new signup browser</button></div></article>`).join('')||'<p class="hint">No open name alerts.</p>';
+}
+function renderTrustedNameMatches(rows){
+ $('trustedNameCount').textContent=String(rows.length);
+ $('trustedNameList').innerHTML=rows.map(r=>`<article class="v128-admin-card"><strong>${safe(r.name_a)} ↔ ${safe(r.name_b)}</strong><p class="hint">${safe(r.name_a)} · Browser ${safe(r.browser_a)}<br>${safe(r.name_b)} · Browser ${safe(r.browser_b)}<br>${r.same_browser?'Same recorded browser':'Different recorded browsers'} · Saved ${safe(new Date(r.approved_at).toLocaleString())}</p><button type="button" class="secondary small" data-action="nameTrustRevoke" data-id="${safe(r.id)}">Revoke trust</button></article>`).join('')||'<p class="hint">No trusted matches saved. Use Trust match — remember in Reviews.</p>';
+}
+async function refreshTrustedNameMatches(){
+ if(!db||!admin)return;
+ try{const rows=await rpc('vb_admin_trusted_name_matches_v146',{});if(admin){renderTrustedNameMatches(rows||[]);$('trustedNameStatus').textContent='';}}
+ catch(e){if(admin){$('trustedNameList').replaceChildren();$('trustedNameCount').textContent='—';$('trustedNameStatus').textContent='Saved matches unavailable: '+publicSignupFailure(e);}}
 }
 async function refreshSignupReviews(){
   if(!db||reviewRefreshBusy||document.hidden)return;reviewRefreshBusy=true;
@@ -1648,6 +1658,8 @@ async function refreshSignupReviews(){
       renderApprovalQueue(data?.pending||[]);
       try{const alerts=await rpc('vb_admin_name_alerts_v144',{});if(admin)renderNameAlerts(alerts||[]);}catch(e){if(admin)$('nameAlertList').textContent='Name alerts unavailable: '+publicSignupFailure(e);}
       try{const alerts=await rpc('vb_admin_rule_alerts_v145',{});if(admin)renderRuleAlerts(alerts||[]);}catch(e){if(admin)$('ruleAlertList').textContent='Rule alerts unavailable: '+publicSignupFailure(e);}
+      await refreshTrustedNameMatches();
+      if(!admin)return;
       if($('approvalQueueStatus').textContent.startsWith('Review unavailable:'))$('approvalQueueStatus').textContent='';
       $('duplicateReviewBans').innerHTML=(data?.blocks||[]).map(r=>`<div class="v128-admin-card">Browser ${safe(r.browser)} <button class="secondary small" data-action="unbanSignupReview" data-id="${safe(r.key)}">Unban</button></div>`).join('')||'<p class="hint">No review-related browser bans.</p>';
     }
@@ -2272,6 +2284,18 @@ document.addEventListener('click',async event => {
     if(choice==='allow'&&!confirm('Allow this exact substitute once? The requesting browser must retry within five minutes. Capacity, duplicate, opt-out and ban protections still apply.'))return;
     target.disabled=true;await runAdmin(()=>rpc('vb_admin_decide_rule_v145',{p_id:id,p_action:choice}),choice==='allow'?'Exception approved. Ask player to retry.':choice==='revoked'?'Exception revoked.':'Alert dismissed.');
     $('approvalQueueStatus').textContent=$('adminStatus').textContent;target.disabled=false;void refreshSignupReviews();return;
+  }
+  if(action==='nameAlertTrust'||action==='nameTrustRevoke'){
+    const remember=action==='nameAlertTrust';
+    if(!confirm(remember?'Remember these two names on these recorded browsers? Future similar-name alerts for this exact pair will be suppressed across sessions until revoked. All other signup protections stay on.':'Revoke this trusted match? Future matching signups will generate reviews again.'))return;
+    target.disabled=true;
+    const ok=await runAdmin(()=>rpc(remember?'vb_admin_trust_name_match_v146':'vb_admin_revoke_name_match_v146',{p_id:id}),remember?'Trusted match saved. Future matching name alerts suppressed.':'Trust revoked. Future matching signups will be reviewed.');
+    if(admin){
+      if(remember)$('approvalQueueStatus').textContent=$('adminStatus').textContent;
+      else if(!ok)$('trustedNameStatus').textContent=$('adminStatus').textContent;
+      if(ok){await refreshTrustedNameMatches();void refreshSignupReviews();}
+    }
+    target.disabled=false;return;
   }
   if(['nameAlertDismiss','nameAlertApproval','nameAlertBan'].includes(action)){
     const choice={nameAlertDismiss:'dismiss',nameAlertApproval:'approval',nameAlertBan:'ban'}[action];
