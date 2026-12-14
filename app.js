@@ -703,7 +703,7 @@ function renderPublic() {
   renderAttendance();
   $('playerCount').textContent = `${players.length} players · ${subs.length} subs`;
   renderMySignups();
-  $('teamDirectory').innerHTML = sortTeams(teams.filter(team => team.status !== 'done')).map(team => {
+  const directoryMarkup = sortTeams(teams.filter(team => team.status !== 'done')).map(team => {
     const members = roster(team);
     const volunteers = teamSubs(team);
     return `<div class="directory-card">
@@ -712,6 +712,9 @@ function renderPublic() {
       <div class="players">${members.length+volunteers.length?formattedTeamRoster(team):'No signups yet'}</div>
     </div>`;
   }).join('') || '<div class="empty">No teams yet. Ask an admin to add them.</div>';
+  $('teamDirectory').innerHTML = directoryMarkup;
+  $('activeTeamsQuickDirectory').innerHTML = directoryMarkup;
+  $('activeTeamsQuickCount').textContent = $('playerCount').textContent;
 }
 
 function renderPreviousTeam() {
@@ -1448,12 +1451,12 @@ function closeQuickDialog(){
   quickPreviousFocus = null;
   target?.focus?.({preventScroll:true});
 }
-function openQuickDialog(id){
+function openQuickDialog(id,trigger=null){
   if (!document.documentElement.classList.contains('rules-accepted')) return;
   const backdrop = $(id);
   if (!backdrop || activeQuickDialog===backdrop) return;
   if (activeQuickDialog) closeQuickDialog();
-  quickPreviousFocus = document.activeElement;
+  quickPreviousFocus = trigger || document.activeElement;
   activeQuickDialog = backdrop;
   backdrop.classList.remove('hidden');
   document.body.classList.add('signup-modal-open');
@@ -1464,17 +1467,19 @@ $('openMySignups').addEventListener('click',()=>openQuickDialog('mySignupsBackdr
 $('openTeamAlerts').addEventListener('click',()=>openQuickDialog('teamAlertsBackdrop'));
 $('closeMySignups').addEventListener('click',closeQuickDialog);
 $('closeTeamAlerts').addEventListener('click',closeQuickDialog);
+$('openActiveTeams').addEventListener('click',event=>openQuickDialog('activeTeamsBackdrop',event.currentTarget));
+$('closeActiveTeams').addEventListener('click',closeQuickDialog);
 $('openApprovalQueue').addEventListener('click',()=>{if(admin){openQuickDialog('approvalQueueBackdrop');void refreshSignupReviews();}});
 $('closeApprovalQueue').addEventListener('click',closeQuickDialog);
 $('approvalNotice').addEventListener('click',()=>{openQuickDialog('mySignupsBackdrop');$('approvalNotice').classList.add('hidden');void refreshSignupReviews();});
-for (const id of ['mySignupsBackdrop','teamAlertsBackdrop','approvalQueueBackdrop']) {
+for (const id of ['mySignupsBackdrop','teamAlertsBackdrop','approvalQueueBackdrop','activeTeamsBackdrop']) {
   $(id).addEventListener('click',event=>{if(event.target===$(id))closeQuickDialog();});
 }
 document.addEventListener('keydown',event=>{
   if (!activeQuickDialog) return;
   if (event.key==='Escape'){event.preventDefault();closeQuickDialog();return;}
   if (event.key!=='Tab') return;
-  const focusable=[...activeQuickDialog.querySelectorAll('a[href],button:not([disabled]):not(.hidden),input:not([disabled]),select:not([disabled]),textarea:not([disabled])')]
+  const focusable=[...activeQuickDialog.querySelectorAll('a[href],button:not([disabled]):not(.hidden),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]')]
     .filter(el=>!el.closest('.hidden') && el.getClientRects().length);
   const first=focusable[0],last=focusable.at(-1);
   if (!first) return;

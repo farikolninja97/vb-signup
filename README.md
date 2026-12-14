@@ -1,6 +1,8 @@
-# Intermediate Court Queue — V1.47 (Expanded Name Reviews)
+# Intermediate Court Queue — V1.48 (All Active Teams quick view)
 
-Install on fully configured V1.46 (including V1.44 and V1.45). Run supabase/v1.47_same_first_name_reviews.txt, then upload the four changed website files. See setup/INSTALL-V1.47.md. No reset, Edge Function, config.js, Apple Watch shortcut, Pushover key or PIN changes.
+Install on fully configured V1.47. Upload the five changed website files. No SQL, reset, Edge Function, config.js, Apple Watch shortcut, Pushover key or PIN changes.
+
+- V1.48: All Active Teams opens a live, read-only quick view beside My Team Alerts. The original Current teams directory remains in place. The popup uses the same roster markup, including positions and SUB labels, and refreshes with the existing data. Close, outside tap, Escape and keyboard focus return are supported. Mobile quick actions share a three-button row, with signup above.
 
 - V1.47: An identical first name with a different known last initial now generates an advisory name review, regardless of whether the recorded browsers match. Both signups are allowed if otherwise eligible. The existing name-review switch and Pushover batching apply. Trust an exact pair of names and their respective browser IDs using the existing button; different pair or browser still triggers review. No retroactive scan.
 - V1.46: In Reviews, Trust match — remember saves the pair of names and their associated browser identifiers in Supabase until revoked. Either signup order and new sessions are supported. Dismiss this time only does not save trust. Unknown browser codes cannot be trusted. Manage saved pairs under Admin → Browser & Name Restrictions → Trusted Name Matches. A new browser or different name pair is reviewed normally. Trust does not remove bans or alter exact duplicate protection.

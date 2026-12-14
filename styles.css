@@ -1001,3 +1001,26 @@ html:not(.rules-accepted),html:not(.rules-accepted) body {overflow:hidden;}
   header.topbar .topbar-utility { position:relative; inset:auto; order:-1; align-self:flex-end; max-width:100%; min-width:0; flex-wrap:wrap; justify-content:flex-end; }
   header.topbar .topbar-utility > :is(a,button) { max-width:100%; min-width:0; white-space:normal; }
 }
+
+/* V1.48 — All Active Teams quick view. Same roster as the original directory. */
+.quick-actions{grid-template-columns:minmax(0,1.7fr) repeat(3,minmax(0,1fr));max-width:1000px;}
+.quick-actions .quick-action-side{min-width:0;min-height:52px;line-height:1.2;white-space:normal;}
+.quick-actions .quick-action-side span:last-child{min-width:0;overflow-wrap:anywhere;}
+#activeTeamsBackdrop .v148-teams-modal{width:min(100%,840px);max-height:calc(100vh - 32px);max-height:min(calc(100dvh - 32px),820px);overflow:hidden;display:flex;flex-direction:column;}
+#activeTeamsBackdrop .v148-teams-panel{min-height:0;display:flex;flex-direction:column;gap:12px;}
+#activeTeamsBackdrop .panel-heading{flex:none;align-items:flex-start;margin:0;}
+#activeTeamsBackdrop .v148-teams-heading{min-width:0;flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:6px;}
+#activeTeamsBackdrop .v148-teams-heading h2{overflow-wrap:anywhere;}
+#activeTeamsBackdrop .quick-close{min-height:44px;white-space:nowrap;}
+#activeTeamsBackdrop .v148-teams-scroll{min-height:0;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}
+#activeTeamsBackdrop .directory-card{min-width:0;}
+@media(max-width:760px){
+ .quick-actions{grid-template-columns:repeat(3,minmax(0,1fr));}
+ .quick-actions .quick-action-side{flex-direction:column;gap:4px;padding:9px 4px;font-size:.82rem;min-height:66px;}
+}
+@media(max-width:500px){
+ #activeTeamsBackdrop{padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));}
+ #activeTeamsBackdrop .v148-teams-modal{max-height:calc(100vh - 28px);max-height:calc(100dvh - max(10px,env(safe-area-inset-top)) - max(10px,env(safe-area-inset-bottom)));}
+ #activeTeamsBackdrop .v148-teams-panel{padding:14px;}
+ #activeTeamsBackdrop .directory{grid-template-columns:minmax(0,1fr);}
+}
