@@ -531,11 +531,13 @@ function subFormHtml(team) {
   const unrestricted = subRestrictionsDisabled;
   const waiting = sortTeams(teams.filter(item => item.status === 'waiting'));
   const eligible = players.filter(player => eligibleRosterSub(player,waiting,opening,unrestricted));
-  const choices = eligible.map(player=>`<option value="${safe(player.id)}" ${player.id===subDraft.playerId?'selected':''}>${safe(player.name)} · ${safe(teamById(player.team_id)?.name || 'Team')}</option>`).join('');
-  const anyNew = opening || unrestricted || ruleOverrides.sub_registered;
-  const validChoices = eligible.map(p=>p.id);
+  const reviewable=players.filter(player=>!eligible.includes(player) && [2,3].includes(myTeamRank(player,waiting)) && (player.allow_sub_nominations_v141!==false || !!ownedPlayers[player.id]) && !subs.some(sub=>sub.source_player_id===player.id || normalizedPlayerName(sub.name)===normalizedPlayerName(player.name)));
+  const selectable=[...eligible,...reviewable];
+  const choices = selectable.map(player=>`<option value="${safe(player.id)}" ${player.id===subDraft.playerId?'selected':''}>${safe(player.name)} · ${safe(teamById(player.team_id)?.name || 'Team')}${reviewable.includes(player)?' · Admin exception needed':''}</option>`).join('');
+  const anyNew = true;
+  const validChoices = selectable.map(p=>p.id);
   if (anyNew) validChoices.push('__new__');
-  if (!validChoices.includes(subDraft.playerId)) subDraft.playerId = eligible[0]?.id || (anyNew ? '__new__' : '');
+  if (!validChoices.includes(subDraft.playerId)) subDraft.playerId = eligible[0]?.id || reviewable[0]?.id || (anyNew ? '__new__' : '');
   const explanation = unrestricted
     ? 'Admin has disabled queue-distance and registered-team sub restrictions for this session. Team size, duplicate-name protection and registration closure still apply.'
     : opening
@@ -544,12 +546,12 @@ function subFormHtml(team) {
   return `<div class="sub-volunteer">
     <label class="sub-toggle"><input id="subOptIn" type="checkbox" ${subDraft.open?'checked':''} ${!validChoices.length?'disabled':''} /> <span><strong>Add a substitute for this team</strong><small>${maxTeamSize-count} open ${maxTeamSize-count===1?'spot':'spots'} available</small></span></label>
     <p class="hint">${explanation}</p>
-    <p class="hint">Any device can select an eligible player who allows nominations. Only add someone who has agreed to substitute. Players can turn off nominations in My Signups. Either the original signup device or the device adding the sub can withdraw the sub spot.</p>
+    <p class="hint">Any device can select an eligible player who allows nominations. Only add someone who has agreed to substitute. Options marked “Admin exception needed” request a review; retry on the same browser if an admin approves. Players can turn off nominations in My Signups. Either the original signup device or the device adding the sub can withdraw the sub spot.</p>
     ${!validChoices.length ? '<p class="sub-ineligible">No eligible players under the current substitute rules.</p>' : ''}
     ${subDraft.open && validChoices.length ? `<form id="subForm" class="sub-fields">
-      <label>Who is substituting?<select id="subPlayerChoice" name="subPlayerChoice" required>${choices}${anyNew ? `<option value="__new__" ${subDraft.playerId==='__new__'?'selected':''}>Someone not signed up yet</option>` : ''}</select></label>
+      <label>Who is substituting?<select id="subPlayerChoice" name="subPlayerChoice" required>${choices}${anyNew ? `<option value="__new__" ${subDraft.playerId==='__new__'?'selected':''}>Someone not signed up yet${opening||unrestricted||ruleOverrides.sub_registered?'':' · Admin exception needed'}</option>` : ''}</select></label>
       ${anyNew && subDraft.playerId==='__new__' ? '<div class="v128-sub-name"><label>First name<input id="subNewName" class="v128-first" maxlength="45" placeholder="Alex" required></label><label>Last initial<input id="subNewInitial" class="v128-initial" maxlength="1" placeholder="R" required></label></div>' : ''}
-      <button class="primary" type="submit">Add selected player as a sub</button>
+      <button class="primary" type="submit">${reviewable.some(p=>p.id===subDraft.playerId)||(subDraft.playerId==='__new__'&&!opening&&!unrestricted&&!ruleOverrides.sub_registered)?'Request exception / retry':'Add selected player as a sub'}</button>
       <p class="message" id="subStatus" role="status"></p>
     </form>` : ''}
   </div>`;
@@ -1176,7 +1178,7 @@ async function checkAdmin() {
     // Drop previous admin-only codes from the DOM after logout as well.
     $('adminPlayers').replaceChildren();
     $('blockedDeviceList').replaceChildren();
-    $('nameAlertList').replaceChildren();$('nameAlertCount').textContent='0';adminSoftSignups.clear();$('browserApprovalList').replaceChildren();$('duplicateReviewList').replaceChildren();$('duplicateReviewBans').replaceChildren();$('duplicateReviewCount').textContent='0';
+    $('nameAlertList').replaceChildren();$('nameAlertCount').textContent='0';$('ruleAlertList').replaceChildren();$('ruleAlertCount').textContent='0';adminSoftSignups.clear();$('browserApprovalList').replaceChildren();$('duplicateReviewList').replaceChildren();$('duplicateReviewBans').replaceChildren();$('duplicateReviewCount').textContent='0';
   }
   renderPublic(); // Admins bypass the PIN; everyone else must enter it at each rotation.
 }
@@ -1600,6 +1602,22 @@ function renderApprovalQueue(rows){
  if(focusRow&&focusId!==undefined){[...host.querySelectorAll('[data-review-id]')].find(c=>c.dataset.reviewId===focusRow)?.querySelector(`[data-review-index="${focusId}"]`)?.focus({preventScroll:true});}
 }
 $('duplicateReviewList').addEventListener('change',e=>{if(e.target.matches('[data-review-index]'))updateApprovalSelection(e.target.closest('[data-review-id]'));});
+const ruleTitles={sub_distance:'Substitute queue-distance rule',sub_registered:'Substitute must already be registered',sub_optout:'Player opted out of outside nominations',pending:'Existing pending approval',blocked:'Browser or name blocked',name_content:'Name content check',name_format:'Name format check',closed:'Registration closed',paused:'Queue paused',stale:'Queue changed / team unavailable',ownership:'Signup ownership check',pin:'Court PIN rejected',bell_cooldown:'Bell cooldown',bell_disabled:'Bell disabled'};
+function ruleNotice(rule,recorded){return ['sub_distance','sub_registered'].includes(rule)?'Substitute eligibility blocked. '+(recorded?'Admin review requested. ':'An alert could not be recorded; ask an admin. ')+ 'If approved, retry the same player on this device within 5 minutes. No spot reserved.':(ruleTitles[rule]||'Signup restriction')+'. Registration was not completed. Correct the issue or ask an admin to review.';}
+function reportBlockedAction(kind,error,team=null,name=''){
+ const m=String(error?.message||error||'');const code=String(error?.code||'');
+ if(/duplicate|already signed up|already registered|team (is )?full|not enough spots|capacity/i.test(m)&&!/pending approval/i.test(m))return;
+ let rule=code==='stale_queue'||/queue changed|first team changed|no longer waiting|unavailable team/i.test(m)?'stale':/pending approval request/i.test(m)?'pending':/profanity|offensive slur/i.test(m)?'name_content':/first name|last initial|name between|invalid name/i.test(m)?'name_format':/court pin|incorrect pin|invalid pin|four digits/i.test(m)?'pin':/cooldown|already rang|wait .*second/i.test(m)?'bell_cooldown':/bell.*disabled/i.test(m)?'bell_disabled':/registrations? (is |are )?(closed|ended)|signups? (is |are )?closed|registration.*closed/i.test(m)?'closed':/admin work in|paused|maintenance/i.test(m)?'paused':/private.*token|permission denied|original signup device|not authorized/i.test(m)?'ownership':/disabled substitute nominations|opt.out/i.test(m)?'sub_optout':/blocked|banned/i.test(m)?'blocked':null;
+ if(!db||!rule)return;
+ try{void rpc('vb_report_rule_v145',{p_rule:rule,p_kind:kind,p_team:team||null,p_device:getDeviceId(),p_name:rule==='pin'||rule==='ownership'?'':name}).catch(()=>{});}catch(_){}
+}
+function renderRuleAlerts(rows){
+ const pending=rows.filter(r=>!r.decision).length;
+ $('ruleAlertCount').textContent=pending;
+ const count=approvalRows.length+Number($('nameAlertCount').textContent||0)+pending;
+ $('approvalTopCount').textContent=count;$('openApprovalQueue').classList.toggle('has-pending',count>0);$('openApprovalQueue').setAttribute('aria-label',`Admin reviews: ${count} open`);
+ $('ruleAlertList').innerHTML=rows.map(r=>`<article class="v128-admin-card"><strong>${safe(ruleTitles[r.rule]||'Signup rule')}${r.name?' · '+safe(r.name):''}</strong><p class="hint">${r.origin==='server'?'Server-confirmed block':'Browser-reported block (unverified)'} · ${safe(r.kind)}<br>Requested team: ${safe(r.team_name)}${r.source_team?' · Original team: '+safe(r.source_team):''}<br>Browser ${safe(r.browser)} · ${safe(new Date(r.created_at).toLocaleString())} · ${safe(r.attempts)} attempt(s)</p><p>${r.decision==='allow'?'Exception approved — retry on the same browser within five minutes.':r.can_allow?'No spot reserved. Allow this exact substitute request once, or dismiss.':'No override for this rule. '+(r.rule==='blocked'?'Manage bans in Browser & Name Restrictions.':r.rule==='pending'?'Resolve the original request in Signup approval queue.':r.rule==='sub_optout'?'Only the original player can change this preference.':['closed','paused','bell_disabled','pin'].includes(r.rule)?'Review Restrictions & Safety.':'Correct the registration or review the underlying issue.')}</p><div class="actions">${r.decision==='allow'?button('Revoke exception','ruleRevoke',r.id):`${r.can_allow?button('Allow once','ruleAllow',r.id,'primary'):''}${button('Dismiss','ruleDismiss',r.id)}${r.rule==='blocked'?button('Open browser & name restrictions','ruleOpenBans',r.id):['closed','paused','bell_disabled','pin'].includes(r.rule)?button('Open Restrictions & Safety','ruleOpenSafety',r.id):''}`}</div></article>`).join('')||'<p class="hint">No open rule alerts.</p>';
+}
 function renderNameAlerts(rows){
  const host=$('nameAlertList');
  $('nameAlertCount').textContent=rows.length;
@@ -1629,6 +1647,7 @@ async function refreshSignupReviews(){
       renderAdmin();
       renderApprovalQueue(data?.pending||[]);
       try{const alerts=await rpc('vb_admin_name_alerts_v144',{});if(admin)renderNameAlerts(alerts||[]);}catch(e){if(admin)$('nameAlertList').textContent='Name alerts unavailable: '+publicSignupFailure(e);}
+      try{const alerts=await rpc('vb_admin_rule_alerts_v145',{});if(admin)renderRuleAlerts(alerts||[]);}catch(e){if(admin)$('ruleAlertList').textContent='Rule alerts unavailable: '+publicSignupFailure(e);}
       if($('approvalQueueStatus').textContent.startsWith('Review unavailable:'))$('approvalQueueStatus').textContent='';
       $('duplicateReviewBans').innerHTML=(data?.blocks||[]).map(r=>`<div class="v128-admin-card">Browser ${safe(r.browser)} <button class="secondary small" data-action="unbanSignupReview" data-id="${safe(r.key)}">Unban</button></div>`).join('')||'<p class="hint">No review-related browser bans.</p>';
     }
@@ -1650,7 +1669,7 @@ async function submitGroupSignup(confirmReview=false){
     const selected=teamById(selectedTeam);
     if(!selected||selected.status!=='waiting')throw new Error('That team is no longer waiting. Choose another team.');
     if(teamCount(selected)+names.length>maxTeamSize)throw new Error('Not enough spots available for this group.');
-  }catch(error){displaySignupFailure(error);return;}
+  }catch(error){const candidate=[...$('groupPlayerRows').children].map(row=>(row.querySelector('.v128-first').value.trim()+' '+row.querySelector('.v128-initial').value.trim()).trim()).join(', ');reportBlockedAction('player',error,selectedTeam,candidate);displaySignupFailure(error);return;}
   groupSubmitting=true;syncGroupSignup();$('requestDuplicateReview').disabled=true;
   let receipt;
   try{
@@ -1658,11 +1677,13 @@ async function submitGroupSignup(confirmReview=false){
     receipt={id:privateToken(),secret:privateToken(),teamId:selectedTeam,teamName:teamById(selectedTeam)?.name||'Selected team',names,tokens:registrations.map(x=>x.token),state:'pending'};
     signupReviewReceipts[receipt.id]=receipt;
     if(!storeOwned(REVIEW_STORAGE,signupReviewReceipts)||!storeOwned(OWNED_PLAYERS_KEY,ownedPlayers))throw new Error('Enable browser storage to save your private signup receipt.');
-    const result=await rpc('vb_signup_group_v128',{p_team:selectedTeam,p_registrations:registrations,p_request_id:receipt.id,p_secret:receipt.secret,p_confirm_review:confirmReview});
+    const result=await rpc('vb_signup_group_v145',{p_team:selectedTeam,p_registrations:registrations,p_request_id:receipt.id,p_secret:receipt.secret,p_confirm_review:confirmReview});
+    if(result?.state==='blocked_rule'){delete signupReviewReceipts[receipt.id];storeOwned(REVIEW_STORAGE,signupReviewReceipts);displaySignupFailure(new Error(ruleNotice(result.rule,result.alert_recorded)));return;}
     if(result?.state==='review_required'){
       delete signupReviewReceipts[receipt.id];storeOwned(REVIEW_STORAGE,signupReviewReceipts);
       const conflicts=result.conflicts||[];const restricted=conflicts.some(m=>m.reason==='browser');
       const duplicates=conflicts.filter(m=>m.reason!=='browser');
+      if(duplicates.some(m=>m.exact===true || m.exact==='true' || normalizedPlayerName(String(m.name||''))===normalizedPlayerName(String(m.match||'')))){clearReviewPrompt();displaySignupFailure(new Error('That name is already registered. Duplicate names cannot be approved.'));return;}
       $('duplicateReviewPrompt').dataset.reason=restricted?'browser':'duplicate';
       $('browserRestrictionRules').classList.toggle('hidden',!restricted);
       $('reviewPromptTitle').textContent=restricted?BROWSER_APPROVAL_TITLE:'⚠ Possible duplicate signup';
@@ -1711,7 +1732,7 @@ $('courtGrid').addEventListener('submit',async event => {
   event.preventDefault();if(subSubmitting)return;
   const submit=event.target.querySelector('button[type=submit]');
   const opening=openingTeamCount()<4;
-  const joiningNew=(opening || subRestrictionsDisabled || ruleOverrides.sub_registered) && subDraft.playerId==='__new__';
+  const joiningNew=subDraft.playerId==='__new__';
   const original=joiningNew ? null : players.find(player=>player.id===subDraft.playerId);
   let subName, token, sourceId=null;
   try {
@@ -1722,12 +1743,12 @@ $('courtGrid').addEventListener('submit',async event => {
     } else {
       if (!original) throw new Error('Choose a player from the active roster.');
       const waiting=sortTeams(teams.filter(t=>t.status==='waiting'));
-      if (!eligibleRosterSub(original,waiting,opening,subRestrictionsDisabled)) throw new Error('This player is not eligible to substitute under the current rules.');
+      if (!eligibleRosterSub(original,waiting,opening,subRestrictionsDisabled) && !([2,3].includes(myTeamRank(original,waiting)) && (original.allow_sub_nominations_v141!==false||!!ownedPlayers[original.id]) && !subs.some(s=>s.source_player_id===original.id||normalizedPlayerName(s.name)===normalizedPlayerName(original.name)))) throw new Error('This player is not eligible to substitute under the current rules.');
       subName=original.name;
       token=privateToken();
       sourceId=original.id;
     }
-  } catch(error){message('subStatus',error.message,true);return;}
+  } catch(error){reportBlockedAction('sub',error,subDraft.teamId,original?.name||(($('subNewName')?.value||'').trim()+' '+($('subNewInitial')?.value||'').trim()));message('subStatus',error.message,true);return;}
   submit.disabled=true;subSubmitting=true;let receipt;
   try {
     if (!storeOwned(OWNED_SUBS_KEY,ownedSubs)) throw new Error('Enable browser storage to register a removable sub spot.');
@@ -1737,7 +1758,8 @@ $('courtGrid').addEventListener('submit',async event => {
     receipt={id:privateToken(),secret:privateToken(),teamId:target.id,teamName:target.name,names:[subName],tokens:[token],kind:'sub',state:'pending'};
     signupReviewReceipts[receipt.id]=receipt;
     if(!storeOwned(REVIEW_STORAGE,signupReviewReceipts))throw new Error('Enable browser storage to save the private substitute receipt.');
-    const result=await rpc('vb_join_sub_v141',{p_team:target.id,p_name:subName,p_position:original?.preferred_position||'Flexible / Any',p_source:sourceId,p_token:token,p_device:getDeviceId(),p_request_id:receipt.id,p_secret:receipt.secret,p_owner_token:sourceId?ownedPlayers[sourceId]||null:null});
+    const result=await rpc('vb_join_sub_v145',{p_team:target.id,p_name:subName,p_position:original?.preferred_position||'Flexible / Any',p_source:sourceId,p_token:token,p_device:getDeviceId(),p_request_id:receipt.id,p_secret:receipt.secret,p_owner_token:sourceId?ownedPlayers[sourceId]||null:null});
+    if(result?.state==='blocked_rule'){delete signupReviewReceipts[receipt.id];storeOwned(REVIEW_STORAGE,signupReviewReceipts);message('subStatus',ruleNotice(result.rule,result.alert_recorded),true);showSignupToast(result.alert_recorded&&['sub_distance','sub_registered'].includes(result.rule)?'pending':'error','Substitute rule blocked',ruleNotice(result.rule,result.alert_recorded));return;}
     if(result?.state==='pending'){
       subDraft={open:false,playerId:'',teamId:null};renderPublic();renderReviewReceipts();
       showSignupToast('pending','Substitute approval requested',BROWSER_APPROVAL_PENDING);return;
@@ -1793,6 +1815,7 @@ async function handleOwnLeave(event,source) {
     await load();
     message(statusId,alreadyGone?'That substitute spot is no longer active. Queue refreshed.':isSub?`${entry.name}'s substitute spot was removed. Original team signup unchanged.`:`${entry.name} was removed successfully.`);
   } catch(error) {
+    reportBlockedAction('leave',error,entry.team_id);
     const detail=error?.code==='PGRST202' && isSub && authorization?.kind==='linked'
       ? 'Substitute withdrawal update is unavailable. Contact an admin.' : explain(error);
     message(statusId,detail,true);
@@ -1816,7 +1839,7 @@ $('mySignups').addEventListener('change',async event=>{
     message('leaveStatus',saved?'Other players can now nominate '+person.name+'.':'Other devices can no longer nominate '+person.name+'. Existing sub spots can still be withdrawn separately.');
     if(realtimeChannel&&realtimeConnected)void realtimeChannel.send({type:'broadcast',event:'queue_changed',payload:{refresh:true}}).catch(()=>{});
     scheduleRefresh(0);
-  } catch(error){message('leaveStatus',publicSignupFailure(error),true);scheduleRefresh(0);}
+  } catch(error){reportBlockedAction('preference',error,person.team_id);message('leaveStatus',publicSignupFailure(error),true);scheduleRefresh(0);}
   finally{subPreferenceBusy.delete(id);renderMySignups();}
 });
 $('courtGrid').addEventListener('click',event=>{void handleOwnLeave(event,'queue');});
@@ -1882,7 +1905,7 @@ async function rotateQueue(action,pin=null,snapshot=queueRotationSnapshot()){
     message('queueStatus',action==='advance'?'Team saved in History. Next team is now first in line.':'Previous team and its original players restored.');
     await load();
     return true;
-  } catch(error){if(error.code==='stale_queue')await load();message('queueStatus',explain(error),true);throw error;}
+  } catch(error){reportBlockedAction('queue',error,sortTeams(teams.filter(t=>t.status==='waiting'))[0]?.id);if(error.code==='stale_queue')await load();message('queueStatus',explain(error),true);throw error;}
   finally {publicRotating=false;renderPublic();}
 }
 $('queuePinForm').addEventListener('submit',async e=>{
@@ -2243,6 +2266,13 @@ document.addEventListener('click',async event => {
   const {action,id} = target.dataset;
   const team = teamById(id), player = players.find(item => item.id===id), court = courtById(id);
 
+  if(action==='ruleOpenBans'||action==='ruleOpenSafety'){closeQuickDialog();$('adminSection').classList.remove('hidden');const section=$(action==='ruleOpenBans'?'browserRestrictionsPanel':'restrictionsPanel');section.open=true;section.scrollIntoView({block:'start'});return;}
+  if(['ruleAllow','ruleDismiss','ruleRevoke'].includes(action)){
+    const choice={ruleAllow:'allow',ruleDismiss:'dismiss',ruleRevoke:'revoked'}[action];
+    if(choice==='allow'&&!confirm('Allow this exact substitute once? The requesting browser must retry within five minutes. Capacity, duplicate, opt-out and ban protections still apply.'))return;
+    target.disabled=true;await runAdmin(()=>rpc('vb_admin_decide_rule_v145',{p_id:id,p_action:choice}),choice==='allow'?'Exception approved. Ask player to retry.':choice==='revoked'?'Exception revoked.':'Alert dismissed.');
+    $('approvalQueueStatus').textContent=$('adminStatus').textContent;target.disabled=false;void refreshSignupReviews();return;
+  }
   if(['nameAlertDismiss','nameAlertApproval','nameAlertBan'].includes(action)){
     const choice={nameAlertDismiss:'dismiss',nameAlertApproval:'approval',nameAlertBan:'ban'}[action];
     if(choice!=='dismiss'&&!confirm(choice==='ban'?'Block future signups from the NEW signup browser? Shared phones may be affected. Existing roster spots remain; pending requests from this browser will be declined.':'Require admin approval for future regular signups from the NEW signup browser? Shared phones may be affected. Existing roster spots remain.'))return;
@@ -2442,7 +2472,7 @@ $('watchCopy').addEventListener('click',()=>void copyWatchField('watchSecret'));
 $('watchCopyEndpoint').addEventListener('click',()=>void copyWatchField('watchEndpoint'));
 // Opening a notification URL after the rules gate closes should open the review popup.
 new MutationObserver(()=>{if(typeof admin!=='undefined')maybeOpenApprovalLink();}).observe(document.documentElement,{attributes:true,attributeFilter:['class']});
-const nextBell=createNextBell(db,{snapshot:()=>{const {p_last,...expected}=queueRotationSnapshot();return expected;},blocked:()=>publicRotating||maintenancePaused||!courts.length||!timingReadAt||Date.now()-timingReadAt>120000,isAdmin:()=>admin,refresh:()=>scheduleRefresh(0),notify:(text,error)=>message('nextBellStatus',text,error)});
+const nextBell=createNextBell(db,{snapshot:()=>{const {p_last,...expected}=queueRotationSnapshot();return expected;},blocked:()=>publicRotating||maintenancePaused||!courts.length||!timingReadAt||Date.now()-timingReadAt>120000,isAdmin:()=>admin,refresh:()=>scheduleRefresh(0),notify:(text,error)=>{if(error)reportBlockedAction('bell',text,sortTeams(teams.filter(t=>t.status==='waiting'))[0]?.id);message('nextBellStatus',text,error);}});
 if (!configured) {
   $('setupAlert').classList.remove('hidden');
   $('setupAlert').textContent = 'Database not connected. Check config.js (use the base https://project.supabase.co URL and publishable key).';
